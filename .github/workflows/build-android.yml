@@ -2,15 +2,38 @@ name: Build Android APK & AAB
 
 on:
   workflow_dispatch:
+    inputs:
+      version_name:
+        description: "App versionName (e.g. 1.0.0)"
+        required: false
+        default: "1.0.0"
   push:
     branches: [ main ]
 
 jobs:
   build-android:
     runs-on: ubuntu-latest
+    env:
+      VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
+      VERSION_CODE: ${{ github.run_number }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check signing secrets
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "has_signing=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_signing=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -25,31 +48,106 @@ jobs:
 
       - name: Install Capacitor & add Android platform
         run: |
-          npm install
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
           npx cap add android
           npx cap sync android
 
-      - name: Copy custom 3D app icons into Android resources
+      - name: Copy custom 3D icons & splash screens into Android resources
         run: |
           cp -r android-res/mipmap-* android/app/src/main/res/
+          cp -r android-res/drawable* android/app/src/main/res/
+          mkdir -p android/app/src/main/res/values
+          cp -r android-res/values/* android/app/src/main/res/values/
+          python3 - <<'PY'
+          import os, xml.etree.ElementTree as ET
+          p = "android/app/src/main/res/values/styles.xml"
+          if os.path.exists(p):
+              ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+              tree = ET.parse(p)
+              root = tree.getroot()
+              for style in root.findall("style"):
+                  if style.get("name") == "AppTheme.NoActionBarLaunch":
+                      if not any(it.get("name") == "android:windowSplashScreenBackground" for it in style.findall("item")):
+                          it = ET.SubElement(style, "item", {"name": "android:windowSplashScreenBackground"})
+                          it.text = "#0b1120"
+              tree.write(p, encoding="utf-8", xml_declaration=True)
+          PY
 
-      - name: Lock portrait orientation
+      - name: Lock portrait orientation & enable hardware acceleration on MainActivity
         run: |
-          sed -i 's/android:exported="true"/android:exported="true" android:screenOrientation="portrait"/g' android/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          manifest = "android/app/src/main/AndroidManifest.xml"
+          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+          tree = ET.parse(manifest)
+          root = tree.getroot()
+          ns = "{http://schemas.android.com/apk/res/android}"
+          app = root.find("application")
+          if app is not None:
+              app.set(ns + "hardwareAccelerated", "true")
+              for act in app.findall("activity"):
+                  name = act.get(ns + "name", "")
+                  if "MainActivity" in name:
+                      act.set(ns + "screenOrientation", "portrait")
+                      act.set(ns + "hardwareAccelerated", "true")
+          tree.write(manifest, encoding="utf-8", xml_declaration=True)
+          PY
+
+      - name: Apply versionCode and versionName
+        run: |
+          python3 - <<'PY'
+          import os, re
+          p = "android/app/build.gradle"
+          txt = open(p, encoding="utf-8").read()
+          vc = os.environ["VERSION_CODE"]
+          vn = os.environ["VERSION_NAME"]
+          txt = re.sub(r"versionCode\s+\d+", f"versionCode {vc}", txt, count=1)
+          txt = re.sub(r'versionName\s+"[^"]+"', f'versionName "{vn}"', txt, count=1)
+          open(p, "w", encoding="utf-8").write(txt)
+          PY
 
       - name: Build Debug APK (install directly on phone)
+        if: steps.signing.outputs.has_signing != 'true'
         working-directory: android
         run: ./gradlew assembleDebug
 
-      - name: Build Release AAB (upload to Google Play Console)
+      - name: Build Unsigned Release AAB (sign before Play Console upload)
+        if: steps.signing.outputs.has_signing != 'true'
         working-directory: android
-        run: ./gradlew bundleRelease
+        run: |
+          echo "::warning::No release keystore secrets configured; app-release.aab is unsigned and cannot be uploaded directly to Google Play."
+          ./gradlew bundleRelease
+
+      - name: Decode keystore & build signed Release APK + AAB
+        if: steps.signing.outputs.has_signing == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        working-directory: android
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+          ./gradlew assembleRelease bundleRelease \
+            -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          rm -f app/release.keystore
 
       - name: Upload Debug APK
+        if: steps.signing.outputs.has_signing != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: mob-surge-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Signed Release APK
+        if: steps.signing.outputs.has_signing == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mob-surge-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
 
       - name: Upload Release AAB
         uses: actions/upload-artifact@v4
