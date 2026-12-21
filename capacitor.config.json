@@ -1,0 +1,11 @@
+{
+  "appId": "com.mobsurge.royalsiege",
+  "appName": "Mob Surge: Royal Siege",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": true,
+    "backgroundColor": "#0b1120"
+  }
+}

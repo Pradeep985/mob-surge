@@ -1,0 +1,22 @@
+{
+  "name": "Mob Surge: Royal Siege",
+  "short_name": "Mob Surge",
+  "description": "3D Royal Siege war game with 1,500 levels, elemental heroes, archer towers, and glory medals.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#0b1120",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

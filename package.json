@@ -1,0 +1,16 @@
+{
+  "name": "mob-surge-royal-siege",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mob Surge: Royal Siege - 3D Android & Web Game",
+  "scripts": {
+    "cap:sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/core": "^6.1.2",
+    "@capacitor/android": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}
