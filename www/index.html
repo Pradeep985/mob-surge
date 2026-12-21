@@ -2,11 +2,19 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" href="icons/icon-192.png" />
   <title>Mob Surge: Royal Siege — 3D Castle Clan Battle</title>
-  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800;900&display=swap');
+    *, *::before, *::after { box-sizing: border-box; border-width: 0; border-style: solid; border-color: #334155; }
+    h1, h2, p { margin: 0; }
+    button, input { font-family: inherit; font-size: 100%; line-height: inherit; color: inherit; margin: 0; padding: 0; }
+    button { background-color: transparent; background-image: none; cursor: pointer; }
+    button:disabled { cursor: not-allowed; }
+    img { display: block; max-width: 100%; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
     html, body {
       margin: 0;
       padding: 0;
@@ -43,6 +51,22 @@
       background: #1e293b;
       box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(148, 163, 184, 0.24);
     }
+    /* Edge-to-edge full-screen layout on phones */
+    @media (max-width: 600px) {
+      #game-shell { padding: 0; }
+      #arena-frame {
+        max-width: none;
+        max-height: none;
+        border-radius: 0;
+        box-shadow: none;
+      }
+    }
+    #game-header {
+      padding-top: max(8px, env(safe-area-inset-top));
+    }
+    #game-footer {
+      padding-bottom: max(8px, env(safe-area-inset-bottom));
+    }
     #canvas-wrap {
       position: relative;
       flex: 1 1 auto;
@@ -59,20 +83,488 @@
       touch-action: none;
     }
     .glass-overlay {
-      background: rgba(9, 13, 24, 0.80);
-      backdrop-filter: blur(7px);
-      -webkit-backdrop-filter: blur(7px);
+      background: rgba(9, 13, 24, 0.91);
     }
     .btn-press:active {
-      transform: translateY(2px) scale(0.98);
+      transform: translateY(2px) scale(0.97);
     }
+    /* Thumb-friendly action pills with progress/cooldown fill overlay */
+    .action-pill {
+      position: relative;
+      overflow: hidden;
+      min-height: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      border-radius: 12px;
+      font-weight: 900;
+      font-size: 11px;
+      letter-spacing: 0.02em;
+      border: 1.5px solid #475569;
+      background: #1e293b;
+      color: #e2e8f0;
+      transition: transform 80ms ease, filter 120ms ease, border-color 120ms ease;
+    }
+    .action-pill .pill-fill {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      top: 0;
+      width: 0%;
+      pointer-events: none;
+      opacity: 0.35;
+      transition: width 80ms linear;
+    }
+    .action-pill .pill-content {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+    .action-pill.ready-freeze {
+      background: rgba(6, 182, 212, 0.24);
+      border-color: #67e8f9;
+      color: #ecfeff;
+    }
+    .action-pill.ready-hero {
+      background: linear-gradient(90deg, #f59e0b, #fbbf24);
+      border-color: #fef08a;
+      color: #0f172a;
+      animation: pulse 1.2s ease-in-out infinite;
+      box-shadow: 0 0 14px rgba(251, 191, 36, 0.45);
+    }
+    .action-pill.ready-ult {
+      background: linear-gradient(90deg, #f59e0b, #f43f5e);
+      border-color: #fef08a;
+      color: #0f172a;
+      animation: pulse 1.1s ease-in-out infinite;
+      box-shadow: 0 0 14px rgba(244, 63, 94, 0.5);
+    }
+    .action-pill:disabled {
+      opacity: 0.72;
+      cursor: not-allowed;
+    }
+    .hero-chip {
+      height: 32px;
+      padding: 0 8px;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 11px;
+      font-weight: 800;
+      border: 1.5px solid transparent;
+      background: #1e293b;
+      color: #94a3b8;
+      opacity: 0.72;
+    }
+    .hero-chip.active { opacity: 1; color: #fff; }
+    .hero-chip.active[data-hero="thunder"] { background: rgba(245,158,11,0.32); border-color: #fcd34d; color: #fef3c7; }
+    .hero-chip.active[data-hero="fire"] { background: rgba(249,115,22,0.32); border-color: #fdba74; color: #ffedd5; }
+    .hero-chip.active[data-hero="ice"] { background: rgba(6,182,212,0.32); border-color: #67e8f9; color: #ecfeff; }
+    .mini-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 8px 4px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(100, 116, 139, 0.55);
+      color: #e2e8f0;
+      font-size: 10px;
+      font-weight: 800;
+      position: relative;
+    }
+    .notif-dot {
+      position: absolute;
+      top: 4px;
+      right: 6px;
+      width: 8px;
+      height: 8px;
+      border-radius: 9999px;
+      background: #f43f5e;
+      border: 1.5px solid #fff;
+    }
+    .toggle-pill {
+      padding: 7px 8px;
+      border-radius: 10px;
+      font-size: 10px;
+      font-weight: 800;
+      border: 1px solid #475569;
+      background: #1e293b;
+      color: #94a3b8;
+    }
+    .toggle-pill.on {
+      background: rgba(16, 185, 129, 0.22);
+      border-color: #34d399;
+      color: #a7f3d0;
+    }
+    .toggle-pill.warn {
+      background: rgba(245, 158, 11, 0.22);
+      border-color: #fbbf24;
+      color: #fde68a;
+    }
+    .stat-card {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(71, 85, 105, 0.7);
+      border-radius: 10px;
+      padding: 8px 6px;
+      text-align: center;
+    }
+    .medal-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid rgba(71, 85, 105, 0.55);
+      text-align: left;
+    }
+    .medal-row.unlocked {
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(251, 191, 36, 0.65);
+    }
+    .map-node {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 10px 6px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1.5px solid #475569;
+      color: #f8fafc;
+      text-align: center;
+    }
+    .map-node.boss { border-color: rgba(251, 113, 133, 0.75); background: rgba(159, 18, 57, 0.24); }
+    .map-node.mega { border-color: rgba(251, 191, 36, 0.85); background: rgba(180, 83, 9, 0.28); }
+    .map-node.current { box-shadow: 0 0 0 2px #38bdf8; }
+    .daily-cell {
+      padding: 7px 3px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid #334155;
+      font-size: 10px;
+      font-weight: 800;
+      text-align: center;
+    }
+    .daily-cell.claimed { background: rgba(16, 185, 129, 0.18); border-color: #34d399; color: #a7f3d0; }
+    .daily-cell.today { background: rgba(245, 158, 11, 0.28); border-color: #fbbf24; color: #fef3c7; }
+    @keyframes tutSlide {
+      0%, 100% { transform: translateX(-52px); }
+      50% { transform: translateX(52px); }
+    }
+    #tutorial-hand {
+      animation: tutSlide 2.0s ease-in-out infinite;
+    }
+    #tutorial-hint {
+      transition: opacity 260ms ease;
+    }
+    .grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .w-full-grid { display: grid; width: 100%; }
+    .bg-cyan-400 { background-color: #22d3ee; }
+    .bg-orange-400 { background-color: #fb923c; }
+    .border-amber-300\/75 { border-color: rgba(252, 211, 77, 0.75); }
+    .disabled\:text-slate-400:disabled { color: #94a3b8; }
+    .max-h-\[260px\] { max-height: 260px; }
+    .max-h-\[280px\] { max-height: 280px; }
+    .max-w-\[260px\] { max-width: 260px; }
+    .max-w-\[290px\] { max-width: 290px; }
+    .max-w-\[320px\] { max-width: 320px; }
+    .max-w-\[340px\] { max-width: 340px; }
+    .pt-1 { padding-top: 0.25rem; }
+    .text-sky-200 { color: #bae6fd; }
+    /* Offline utility CSS (replaces Tailwind Play CDN) */
+.-translate-x-1\/2{transform:translateX(-50%)}
+.absolute{position:absolute}
+.animate-pulse{animation:pulse 1.6s cubic-bezier(0.4,0,0.6,1) infinite}
+.bg-amber-400{background-color:#fbbf24}
+.bg-amber-500{background-color:#f59e0b}
+.bg-amber-500\/15{background-color:rgba(245,158,11,0.15)}
+.bg-amber-500\/20{background-color:rgba(245,158,11,0.2)}
+.bg-amber-500\/25{background-color:rgba(245,158,11,0.25)}
+.bg-amber-500\/35{background-color:rgba(245,158,11,0.35)}
+.bg-amber-500\/95{background-color:rgba(245,158,11,0.95)}
+.bg-cyan-500\/20{background-color:rgba(6,182,212,0.2)}
+.bg-cyan-500\/35{background-color:rgba(6,182,212,0.35)}
+.bg-cyan-500\/95{background-color:rgba(6,182,212,0.95)}
+.bg-emerald-500{background-color:#10b981}
+.bg-emerald-500\/20{background-color:rgba(16,185,129,0.2)}
+.bg-indigo-500\/30{background-color:rgba(99,102,241,0.3)}
+.bg-orange-500\/35{background-color:rgba(249,115,22,0.35)}
+.bg-orange-500\/95{background-color:rgba(249,115,22,0.95)}
+.bg-purple-500\/25{background-color:rgba(168,85,247,0.25)}
+.bg-rose-500{background-color:#f43f5e}
+.bg-rose-500\/20{background-color:rgba(244,63,94,0.2)}
+.bg-rose-500\/25{background-color:rgba(244,63,94,0.25)}
+.bg-rose-600\/95{background-color:rgba(225,29,72,0.95)}
+.bg-sky-500{background-color:#0ea5e9}
+.bg-sky-500\/20{background-color:rgba(14,165,233,0.2)}
+.bg-slate-700{background-color:#334155}
+.bg-slate-800{background-color:#1e293b}
+.bg-slate-800\/80{background-color:rgba(30,41,59,0.8)}
+.bg-slate-900{background-color:#0f172a}
+.bg-slate-900\/75{background-color:rgba(15,23,42,0.75)}
+.bg-slate-900\/85{background-color:rgba(15,23,42,0.85)}
+.bg-slate-900\/90{background-color:rgba(15,23,42,0.9)}
+.bg-slate-900\/95{background-color:rgba(15,23,42,0.95)}
+.bg-slate-950\/70{background-color:rgba(2,6,23,0.7)}
+.bg-slate-950\/90{background-color:rgba(2,6,23,0.9)}
+.border{border-width:1px;border-style:solid}
+.border-2{border-width:2px;border-style:solid}
+.border-b{border-bottom-width:1px;border-bottom-style:solid}
+.border-b-4{border-bottom-width:4px;border-bottom-style:solid}
+.border-t{border-top-width:1px;border-top-style:solid}
+.bottom-\[114px\]{bottom:114px}
+.bottom-\[88px\]{bottom:88px}
+.drop-shadow{filter:drop-shadow(0 1px 2px rgba(0,0,0,0.25))}
+.drop-shadow-\[0_0_8px_rgba\(251\,191\,36\,0\.9\)\]{filter:drop-shadow(0 0 8px rgba(251,191,36,0.9))}
+.duration-100{transition-duration:100ms}
+.duration-150{transition-duration:150ms}
+.duration-75{transition-duration:75ms}
+.flex{display:flex}
+.flex-1{flex:1 1 0%}
+.flex-col{flex-direction:column}
+.flex-wrap{flex-wrap:wrap}
+.font-black{font-weight:900}
+.font-bold{font-weight:700}
+.font-extrabold{font-weight:800}
+.font-medium{font-weight:500}
+.font-semibold{font-weight:600}
+.from-amber-400{--tw-grad-from:#fbbf24}
+.from-amber-500{--tw-grad-from:#f59e0b}
+.from-amber-500\/20{--tw-grad-from:rgba(245,158,11,0.2)}
+.from-amber-500\/50{--tw-grad-from:rgba(245,158,11,0.5)}
+.from-cyan-400{--tw-grad-from:#22d3ee}
+.from-emerald-400{--tw-grad-from:#34d399}
+.from-red-500{--tw-grad-from:#ef4444}
+.from-sky-400{--tw-grad-from:#38bdf8}
+.gap-0\.5{gap:0.125rem}
+.gap-1{gap:0.25rem}
+.gap-1\.5{gap:0.375rem}
+.gap-2{gap:0.5rem}
+.gap-2\.5{gap:0.625rem}
+.gap-3{gap:0.75rem}
+.grid{display:grid}
+.grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.grid-cols-5{grid-template-columns:repeat(5,minmax(0,1fr))}
+.h-2{height:0.5rem}
+.h-2\.5{height:0.625rem}
+.h-3{height:0.75rem}
+.h-7{height:1.75rem}
+.h-full{height:100%}
+.hidden{display:none!important}
+.inline-block{display:inline-block}
+.inset-0{inset:0}
+.items-center{align-items:center}
+.justify-between{justify-content:space-between}
+.justify-center{justify-content:center}
+.leading-relaxed{line-height:1.625}
+.leading-tight{line-height:1.25}
+.left-1\/2{left:50%}
+.left-3{left:0.75rem}
+.max-h-\[196px\]{max-height:196px}
+.max-w-\[235px\]{max-width:235px}
+.max-w-\[270px\]{max-width:270px}
+.max-w-\[305px\]{max-width:305px}
+.max-w-\[350px\]{max-width:350px}
+.max-w-\[90\%\]{max-width:90%}
+.max-w-\[94\%\]{max-width:94%}
+.mb-0\.5{margin-bottom:0.125rem}
+.mb-1{margin-bottom:0.25rem}
+.mb-1\.5{margin-bottom:0.375rem}
+.mb-2{margin-bottom:0.5rem}
+.mb-2\.5{margin-bottom:0.625rem}
+.mb-3{margin-bottom:0.75rem}
+.mb-4{margin-bottom:1rem}
+.mb-6{margin-bottom:1.5rem}
+.min-w-0{min-width:0}
+.min-w-\[68px\]{min-width:68px}
+.min-w-\[72px\]{min-width:72px}
+.mt-0\.5{margin-top:0.125rem}
+.mt-1{margin-top:0.25rem}
+.mt-2{margin-top:0.5rem}
+.mt-5{margin-top:1.25rem}
+.mx-0\.5{margin-left:0.125rem;margin-right:0.125rem}
+.opacity-65{opacity:0.65}
+.overflow-hidden{overflow:hidden}
+.overflow-y-auto{overflow-y:auto}
+.p-0\.5{padding:0.125rem}
+.p-2{padding:0.5rem}
+.p-2\.5{padding:0.625rem}
+.p-3{padding:0.75rem}
+.p-3\.5{padding:0.875rem}
+.p-4{padding:1rem}
+.p-5{padding:1.25rem}
+.p-6{padding:1.5rem}
+.pointer-events-none{pointer-events:none}
+.pr-0\.5{padding-right:0.125rem}
+.px-2{padding-left:0.5rem;padding-right:0.5rem}
+.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}
+.px-3{padding-left:0.75rem;padding-right:0.75rem}
+.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}
+.px-4{padding-left:1rem;padding-right:1rem}
+.px-6{padding-left:1.5rem;padding-right:1.5rem}
+.py-1{padding-top:0.25rem;padding-bottom:0.25rem}
+.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}
+.py-2{padding-top:0.5rem;padding-bottom:0.5rem}
+.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}
+.py-3{padding-top:0.75rem;padding-bottom:0.75rem}
+.py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}
+.right-3{right:0.75rem}
+.rounded-2xl{border-radius:1rem}
+.rounded-full{border-radius:9999px}
+.rounded-lg{border-radius:0.5rem}
+.rounded-md{border-radius:0.375rem}
+.rounded-xl{border-radius:0.75rem}
+.shadow-2xl{box-shadow:0 25px 50px -12px rgba(0,0,0,0.5)}
+.shadow-blue-900\/50{--tw-shadow-color:rgba(30,58,138,0.5);box-shadow:0 10px 15px -3px rgba(30,58,138,0.5),0 4px 6px -4px rgba(30,58,138,0.5)}
+.shadow-inner{box-shadow:inset 0 2px 4px 0 rgba(0,0,0,0.12)}
+.shadow-lg{box-shadow:0 10px 15px -3px rgba(0,0,0,0.22),0 4px 6px -4px rgba(0,0,0,0.18)}
+.shadow-md{box-shadow:0 4px 6px -1px rgba(0,0,0,0.18),0 2px 4px -2px rgba(0,0,0,0.15)}
+.shadow-sm{box-shadow:0 1px 2px 0 rgba(0,0,0,0.05)}
+.shadow-xl{box-shadow:0 20px 25px -5px rgba(0,0,0,0.28),0 8px 10px -6px rgba(0,0,0,0.22)}
+.shrink-0{flex-shrink:0}
+.space-y-1\.5>:not([hidden])~:not([hidden]){margin-top:0.375rem}
+.space-y-2>:not([hidden])~:not([hidden]){margin-top:0.5rem}
+.tabular-nums{font-variant-numeric:tabular-nums}
+.text-2xl{font-size:1.5rem;line-height:2rem}
+.text-4xl{font-size:2.25rem;line-height:2.5rem}
+.text-\[10px\]{font-size:10px;line-height:1.25}
+.text-\[11px\]{font-size:11px;line-height:1.25}
+.text-\[9px\]{font-size:9px;line-height:1.25}
+.text-amber-200{color:#fde68a}
+.text-amber-300{color:#fcd34d}
+.text-amber-400{color:#fbbf24}
+.text-amber-50{color:#fffbeb}
+.text-base{font-size:1rem;line-height:1.5rem}
+.text-center{text-align:center}
+.text-cyan-200{color:#a5f3fc}
+.text-cyan-300{color:#67e8f9}
+.text-emerald-300{color:#6ee7b7}
+.text-emerald-400{color:#34d399}
+.text-indigo-100{color:#e0e7ff}
+.text-left{text-align:left}
+.text-lg{font-size:1.125rem;line-height:1.75rem}
+.text-orange-300{color:#fdba74}
+.text-orange-400{color:#fb923c}
+.text-purple-200{color:#e9d5ff}
+.text-right{text-align:right}
+.text-rose-100{color:#ffe4e6}
+.text-rose-200{color:#fecdd3}
+.text-rose-300{color:#fda4af}
+.text-rose-400{color:#fb7185}
+.text-sky-300{color:#7dd3fc}
+.text-sky-400{color:#38bdf8}
+.text-slate-200{color:#e2e8f0}
+.text-slate-300{color:#cbd5e1}
+.text-slate-400{color:#94a3b8}
+.text-slate-500{color:#64748b}
+.text-slate-600{color:#475569}
+.text-slate-950{color:#020617}
+.text-sm{font-size:0.875rem;line-height:1.25rem}
+.text-white{color:#ffffff}
+.text-xl{font-size:1.25rem;line-height:1.75rem}
+.text-xs{font-size:0.75rem;line-height:1rem}
+.to-amber-500\/20{--tw-grad-to:rgba(245,158,11,0.2)}
+.to-blue-600{--tw-grad-to:#2563eb}
+.to-emerald-600{--tw-grad-to:#059669}
+.to-orange-400{--tw-grad-to:#fb923c}
+.to-orange-500{--tw-grad-to:#f97316}
+.to-rose-500{--tw-grad-to:#f43f5e}
+.to-rose-500\/50{--tw-grad-to:rgba(244,63,94,0.5)}
+.to-sky-300{--tw-grad-to:#7dd3fc}
+.to-yellow-300{--tw-grad-to:#fde047}
+.top-14{top:3.5rem}
+.top-3{top:0.75rem}
+.tracking-\[0\.22em\]{letter-spacing:0.22em}
+.tracking-tight{letter-spacing:-0.025em}
+.tracking-wide{letter-spacing:0.025em}
+.tracking-wider{letter-spacing:0.05em}
+.tracking-widest{letter-spacing:0.1em}
+.transition{transition-property:color,background-color,border-color,opacity,filter,transform;transition-duration:150ms;transition-timing-function:cubic-bezier(0.4,0,0.2,1)}
+.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4,0,0.2,1);transition-duration:150ms}
+.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.uppercase{text-transform:uppercase}
+.via-yellow-400\/25{--tw-grad-via:rgba(250,204,21,0.25)}
+.w-0{width:0px}
+.w-3{width:0.75rem}
+.w-7{width:1.75rem}
+.w-full{width:100%}
+.whitespace-nowrap{white-space:nowrap}
+.z-20{z-index:20}
+.z-30{z-index:30}
+.border-amber-200{border-color:#fde68a}
+.border-amber-300{border-color:#fcd34d}
+.border-amber-300\/70{border-color:rgba(252,211,77,0.7)}
+.border-amber-400\/35{border-color:rgba(251,191,36,0.35)}
+.border-amber-400\/40{border-color:rgba(251,191,36,0.4)}
+.border-amber-400\/50{border-color:rgba(251,191,36,0.5)}
+.border-amber-400\/60{border-color:rgba(251,191,36,0.6)}
+.border-amber-400\/70{border-color:rgba(251,191,36,0.7)}
+.border-amber-400\/75{border-color:rgba(251,191,36,0.75)}
+.border-blue-800{border-color:#1e40af}
+.border-cyan-100{border-color:#cffafe}
+.border-cyan-300{border-color:#67e8f9}
+.border-cyan-400\/60{border-color:rgba(34,211,238,0.6)}
+.border-emerald-400\/40{border-color:rgba(52,211,153,0.4)}
+.border-emerald-400\/50{border-color:rgba(52,211,153,0.5)}
+.border-emerald-400\/70{border-color:rgba(52,211,153,0.7)}
+.border-emerald-800{border-color:#065f46}
+.border-indigo-400\/60{border-color:rgba(129,140,248,0.6)}
+.border-orange-300{border-color:#fdba74}
+.border-purple-400\/60{border-color:rgba(192,132,252,0.6)}
+.border-rose-300{border-color:#fda4af}
+.border-rose-400\/40{border-color:rgba(251,113,133,0.4)}
+.border-rose-400\/60{border-color:rgba(251,113,133,0.6)}
+.border-rose-400\/70{border-color:rgba(251,113,133,0.7)}
+.border-sky-400\/40{border-color:rgba(56,189,248,0.4)}
+.border-slate-600{border-color:#475569}
+.border-slate-700{border-color:#334155}
+.border-slate-700\/60{border-color:rgba(51,65,85,0.6)}
+.border-slate-700\/80{border-color:rgba(51,65,85,0.8)}
+.border-transparent{border-color:transparent}
+.border-yellow-100{border-color:#fef9c3}
+.border-yellow-200{border-color:#fef08a}
+.bg-gradient-to-b{background-image:linear-gradient(to bottom,var(--tw-grad-from),var(--tw-grad-to))}
+.bg-gradient-to-r{background-image:linear-gradient(to right,var(--tw-grad-from),var(--tw-grad-via,var(--tw-grad-to)),var(--tw-grad-to))}
+.disabled\:bg-slate-700:disabled{background-color:#334155}
+.disabled\:cursor-not-allowed:disabled{cursor:not-allowed}
+.disabled\:opacity-45:disabled{opacity:0.45}
+.disabled\:opacity-65:disabled{opacity:0.65}
+.disabled\:text-slate-500:disabled{color:#64748b}
+.focus\:border-sky-400:focus{border-color:#38bdf8}
+.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}
+.hover\:bg-amber-400:hover{background-color:#fbbf24}
+.hover\:bg-amber-500\/30:hover{background-color:rgba(245,158,11,0.3)}
+.hover\:bg-amber-500\/40:hover{background-color:rgba(245,158,11,0.4)}
+.hover\:bg-cyan-500\/30:hover{background-color:rgba(6,182,212,0.3)}
+.hover\:bg-emerald-400:hover{background-color:#34d399}
+.hover\:bg-indigo-500\/45:hover{background-color:rgba(99,102,241,0.45)}
+.hover\:bg-purple-500\/40:hover{background-color:rgba(168,85,247,0.4)}
+.hover\:bg-rose-500\/40:hover{background-color:rgba(244,63,94,0.4)}
+.hover\:bg-sky-400:hover{background-color:#38bdf8}
+.hover\:bg-slate-600:hover{background-color:#475569}
+.hover\:bg-slate-700:hover{background-color:#334155}
+.hover\:brightness-110:hover{filter:brightness(1.1)}
+.hover\:opacity-100:hover{opacity:1}
+.hover\:text-rose-300:hover{color:#fda4af}
+.hover\:text-white:hover{color:#ffffff}
   </style>
 </head>
 <body>
   <div id="game-shell">
     <div id="arena-frame">
       <!-- Top HUD -->
-      <header class="flex items-center justify-between px-3 py-2 bg-slate-900/95 border-b border-slate-700/80 text-white shrink-0 z-20 gap-2">
+      <header id="game-header" class="flex items-center justify-between px-3 py-2 bg-slate-900/95 border-b border-slate-700/80 text-white shrink-0 z-20 gap-2">
         <div class="flex items-center gap-1.5 min-w-0">
           <span id="hud-level" class="px-2 py-1 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-300 font-extrabold text-[11px] tracking-wide whitespace-nowrap">LVL 1</span>
           <div class="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-400/35">
@@ -128,46 +620,140 @@
           </div>
         </div>
 
-        <!-- Start Overlay -->
-        <div id="overlay-start" class="glass-overlay absolute inset-0 flex flex-col items-center justify-center p-6 text-center z-30">
-          <div class="px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[10px] font-extrabold uppercase tracking-widest mb-2.5">
-            👑 Royal Siege • Glory Edition • 1,500 Levels
+        <!-- Interactive Level 1 Tutorial Hint -->
+        <div id="tutorial-hint" class="hidden pointer-events-none absolute bottom-[88px] left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 z-20">
+          <div class="px-3 py-1 rounded-full bg-slate-950/90 border border-amber-300/75 text-amber-200 font-black text-[10px] tracking-wider uppercase whitespace-nowrap shadow-lg">
+            ◀ DRAG TO AIM &amp; FIRE ▶
           </div>
-          <h1 class="text-4xl font-black tracking-tight text-white drop-shadow mb-1.5">
+          <div id="tutorial-hand" class="text-2xl drop-shadow">👆</div>
+        </div>
+
+        <!-- Start / Home Hub Overlay -->
+        <div id="overlay-start" class="glass-overlay absolute inset-0 flex flex-col items-center justify-center p-5 text-center z-30 overflow-y-auto">
+          <div class="px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[10px] font-extrabold uppercase tracking-widest mb-2.5">
+            👑 Royal Siege • 1,500 Levels
+          </div>
+          <h1 class="text-4xl font-black tracking-tight text-white drop-shadow mb-1">
             MOB <span class="text-amber-400">SURGE</span>
           </h1>
-          <div class="text-[11px] font-black tracking-[0.22em] text-sky-300 uppercase mb-3">Royal Castle Edition</div>
-          <p class="text-slate-200 text-sm max-w-[305px] mb-6 leading-relaxed">
-            Lead your <span class="text-amber-300 font-bold">Royal King</span> &amp; elemental heroes (<span class="text-amber-300">⚡</span> <span class="text-orange-400">🔥</span> <span class="text-cyan-300">❄️</span>) in voiced war-clan sieges to storm the enemy castle!
-          </p>
-          <button id="btn-start" type="button" class="btn-press w-full max-w-[235px] py-3.5 px-6 rounded-2xl bg-gradient-to-b from-sky-400 to-blue-600 text-white font-black text-lg tracking-wide shadow-lg shadow-blue-900/50 border-b-4 border-blue-800 hover:brightness-110 transition">
-            TAP TO PLAY
+          <div class="text-[11px] font-black tracking-[0.22em] text-sky-300 uppercase mb-4">Royal Castle Edition</div>
+          <div id="home-progress-pill" class="px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700 text-xs font-extrabold text-slate-200 mb-4 flex items-center gap-2">
+            <span id="home-lvl-label" class="text-sky-300">LVL 1</span>
+            <span class="text-slate-600">•</span>
+            <span id="home-stars-label" class="text-amber-300">⭐ 0</span>
+            <span class="text-slate-600">•</span>
+            <span id="home-wins-label" class="text-emerald-300">0 Wins</span>
+          </div>
+          <button id="btn-start" type="button" class="btn-press w-full max-w-[260px] py-3.5 px-6 rounded-2xl bg-gradient-to-b from-sky-400 to-blue-600 text-white font-black text-lg tracking-wide shadow-lg shadow-blue-900/50 border-b-4 border-blue-800 hover:brightness-110 transition mb-3">
+            ⚔️ PLAY LEVEL 1
           </button>
-          <div class="mt-5 flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-400 font-medium">
-            <span>🖱️ Drag to move &amp; fire</span>
-            <span>⌨️ A/D + Space</span>
-            <span>❄️ F Freeze</span>
-            <span>💥 U Ultimate</span>
+          <div class="w-full max-w-[290px] grid grid-cols-4 gap-1.5 mb-3">
+            <button id="btn-open-map" type="button" class="mini-btn btn-press">
+              <span class="text-base">🗺️</span>
+              <span>MAP</span>
+            </button>
+            <button id="btn-start-endless" type="button" class="mini-btn btn-press">
+              <span class="text-base">♾️</span>
+              <span>ENDLESS</span>
+            </button>
+            <button id="btn-open-daily" type="button" class="mini-btn btn-press">
+              <span id="daily-dot" class="notif-dot hidden"></span>
+              <span class="text-base">🎁</span>
+              <span>DAILY</span>
+            </button>
+            <button id="btn-open-medals" type="button" class="mini-btn btn-press">
+              <span class="text-base">🏆</span>
+              <span>MEDALS</span>
+            </button>
+          </div>
+          <div class="text-[10px] text-slate-400 font-medium">
+            Drag cannon to fire • Tap glowing hero button to drop anywhere
           </div>
         </div>
 
-        <!-- Pause Overlay -->
-        <div id="overlay-pause" class="glass-overlay hidden absolute inset-0 flex flex-col items-center justify-center p-5 text-center z-30 overflow-y-auto">
-          <h2 class="text-2xl font-black text-white mb-1">PAUSED</h2>
-          <p id="pause-level-name" class="text-xs font-bold text-sky-300 mb-4">Level 1 • First Gate</p>
-          <div class="flex flex-col gap-2.5 w-full max-w-[270px]">
-            <button id="btn-resume" type="button" class="btn-press py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-extrabold shadow-md">
-              Resume
+        <!-- Kingdom Map Overlay -->
+        <div id="overlay-map" class="glass-overlay hidden absolute inset-0 flex flex-col items-center justify-center p-4 text-center z-30 overflow-y-auto">
+          <div class="w-full max-w-[350px] bg-slate-900/95 border border-slate-700 rounded-2xl p-4 shadow-2xl">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-lg font-black text-white">🗺️ Kingdom Map</h2>
+              <button id="btn-close-map" type="button" class="btn-press px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-600 text-xs font-bold text-slate-200">✕</button>
+            </div>
+            <div id="map-grid" class="grid grid-cols-2 gap-2 mb-3 max-h-[280px] overflow-y-auto pr-0.5"></div>
+            <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-2.5 text-left">
+              <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-300 mb-1.5">Jump to Any Level (1–1,500)</div>
+              <div class="flex items-center gap-1.5">
+                <input id="input-map-level" type="number" min="1" max="1500" value="1" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-600 text-white text-xs font-bold focus:outline-none focus:border-sky-400 tabular-nums" aria-label="Level number" />
+                <button id="btn-map-jump" type="button" class="btn-press shrink-0 px-4 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-black text-xs">GO</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Medals & Stats Overlay -->
+        <div id="overlay-medals" class="glass-overlay hidden absolute inset-0 flex flex-col items-center justify-center p-4 text-center z-30 overflow-y-auto">
+          <div class="w-full max-w-[350px] bg-slate-900/95 border border-slate-700 rounded-2xl p-4 shadow-2xl">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-lg font-black text-white">🏆 Medals &amp; Stats</h2>
+              <button id="btn-close-medals" type="button" class="btn-press px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-600 text-xs font-bold text-slate-200">✕</button>
+            </div>
+            <div id="stats-grid" class="grid grid-cols-3 gap-1.5 mb-3"></div>
+            <div id="medals-list" class="space-y-1.5 max-h-[260px] overflow-y-auto pr-0.5"></div>
+          </div>
+        </div>
+
+        <!-- Daily Bonus Overlay -->
+        <div id="overlay-daily" class="glass-overlay hidden absolute inset-0 flex flex-col items-center justify-center p-4 text-center z-30 overflow-y-auto">
+          <div class="w-full max-w-[340px] bg-slate-900/95 border border-amber-400/50 rounded-2xl p-4 shadow-2xl">
+            <div class="flex items-center justify-between mb-2">
+              <h2 class="text-lg font-black text-amber-300">🎁 Daily Reward</h2>
+              <button id="btn-close-daily" type="button" class="btn-press px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-600 text-xs font-bold text-slate-200">✕</button>
+            </div>
+            <p id="daily-status-text" class="text-xs text-slate-300 mb-3">Claim your daily war chest!</p>
+            <div id="daily-grid" class="grid grid-cols-4 gap-1.5 mb-3"></div>
+            <button id="btn-claim-daily" type="button" class="btn-press w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-sm shadow-lg disabled:bg-slate-700 disabled:text-slate-400">
+              CLAIM REWARD
             </button>
-            <button id="btn-restart-level" type="button" class="btn-press py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold">
-              Restart Level
-            </button>
-            <button id="btn-open-shop-pause" type="button" class="btn-press py-2.5 rounded-xl bg-amber-500/20 border border-amber-400/50 hover:bg-amber-500/30 text-amber-300 font-bold">
-              Upgrades &amp; Skin Shop
-            </button>
+          </div>
+        </div>
+
+        <!-- Pause & Settings Overlay -->
+        <div id="overlay-pause" class="glass-overlay hidden absolute inset-0 flex flex-col items-center justify-center p-4 text-center z-30 overflow-y-auto">
+          <div class="w-full max-w-[320px] bg-slate-900/95 border border-slate-700 rounded-2xl p-4 shadow-2xl">
+            <h2 class="text-xl font-black text-white mb-0.5">PAUSED</h2>
+            <p id="pause-level-name" class="text-xs font-bold text-sky-300 mb-3">Level 1 • First Gate</p>
+            <div class="flex flex-col gap-2 mb-3">
+              <button id="btn-resume" type="button" class="btn-press py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-extrabold shadow-md">
+                ▶ Resume
+              </button>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button id="btn-restart-level" type="button" class="btn-press py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs">
+                  ↻ Restart
+                </button>
+                <button id="btn-open-shop-pause" type="button" class="btn-press py-2 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold text-xs">
+                  🛒 Shop
+                </button>
+                <button id="btn-open-map-pause" type="button" class="btn-press py-2 rounded-xl bg-slate-800 border border-slate-600 text-sky-200 font-bold text-xs">
+                  🗺️ Map
+                </button>
+                <button id="btn-open-medals-pause" type="button" class="btn-press py-2 rounded-xl bg-slate-800 border border-slate-600 text-amber-200 font-bold text-xs">
+                  🏆 Medals
+                </button>
+              </div>
+            </div>
+
+            <!-- Settings Toggles -->
+            <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-2.5 mb-2.5 text-left">
+              <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-300 mb-2">Settings</div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button id="btn-toggle-sfx" type="button" class="toggle-pill on btn-press">🔊 SFX: ON</button>
+                <button id="btn-toggle-music" type="button" class="toggle-pill on btn-press">🎵 Music: ON</button>
+                <button id="btn-toggle-haptics" type="button" class="toggle-pill on btn-press">📳 Haptics: ON</button>
+                <button id="btn-toggle-quality" type="button" class="toggle-pill on btn-press">✨ GFX: HIGH</button>
+              </div>
+            </div>
 
             <!-- Tactical Elemental Counter Guide -->
-            <div class="bg-slate-900/85 border border-amber-400/35 rounded-xl px-3 py-2 text-[10px] font-bold text-slate-200 flex items-center justify-between gap-1">
+            <div class="bg-slate-900/85 border border-amber-400/35 rounded-xl px-2.5 py-2 text-[10px] font-bold text-slate-200 flex items-center justify-between gap-1 mb-2">
               <span class="text-amber-300">⚡ vs 🛡️Brute</span>
               <span class="text-slate-600">•</span>
               <span class="text-orange-300">🔥 vs ☠️Split</span>
@@ -175,28 +761,14 @@
               <span class="text-cyan-300">❄️ vs 💨Dash</span>
             </div>
 
-            <!-- Quick Level Selector -->
-            <div class="bg-slate-900/90 border border-slate-700/80 rounded-xl p-3 mt-1 text-left">
-              <div class="text-[11px] font-extrabold uppercase tracking-wider text-slate-300 mb-2">Jump to Level (1–1,500)</div>
-              <div id="quick-level-btns" class="grid grid-cols-5 gap-1.5 mb-2.5">
-                <button type="button" data-level="1" class="btn-press py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-xs">1</button>
-                <button type="button" data-level="3" class="btn-press py-1.5 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/60 text-rose-200 font-extrabold text-xs" title="Boss Level 3">3👑</button>
-                <button type="button" data-level="10" class="btn-press py-1.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/60 text-amber-200 font-extrabold text-xs" title="Mega-Boss Level 10">10★</button>
-                <button type="button" data-level="100" class="btn-press py-1.5 rounded-lg bg-purple-500/25 hover:bg-purple-500/40 border border-purple-400/60 text-purple-200 font-extrabold text-xs" title="Century Boss Level 100">100</button>
-                <button type="button" data-level="1000" class="btn-press py-1.5 rounded-lg bg-indigo-500/30 hover:bg-indigo-500/45 border border-indigo-400/60 text-indigo-100 font-black text-xs" title="Valhalla Gate">1000</button>
-                <button type="button" data-level="1500" class="btn-press py-1.5 rounded-lg bg-gradient-to-r from-amber-500/50 to-rose-500/50 hover:brightness-110 border border-amber-300 text-amber-50 font-black text-xs" title="Eternal Throne">1500</button>
-              </div>
-              <div class="flex items-center gap-1.5">
-                <input id="input-jump-level" type="number" min="1" max="1500" value="3" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-600 text-white text-xs font-bold focus:outline-none focus:border-sky-400 tabular-nums" aria-label="Level number" />
-                <button id="btn-jump-level" type="button" class="btn-press shrink-0 px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs">
-                  GO
-                </button>
-              </div>
+            <div class="flex items-center justify-between gap-2 pt-1">
+              <button id="btn-home-pause" type="button" class="btn-press px-3 py-1.5 rounded-lg text-slate-300 hover:text-white text-xs font-bold">
+                🏠 Home
+              </button>
+              <button id="btn-reset-save" type="button" class="btn-press px-3 py-1.5 rounded-lg text-rose-400 hover:text-rose-300 text-xs font-semibold">
+                Reset Progress
+              </button>
             </div>
-
-            <button id="btn-reset-save" type="button" class="btn-press py-1.5 rounded-xl text-rose-400 hover:text-rose-300 text-xs font-semibold mt-0.5">
-              Reset All Progress
-            </button>
           </div>
         </div>
 
@@ -207,6 +779,7 @@
               Victory!
             </div>
             <div id="result-stars" class="hidden text-2xl tracking-widest mb-1 drop-shadow-[0_0_8px_rgba(251,191,36,0.9)]">⭐⭐⭐</div>
+            <div id="result-star-reasons" class="hidden text-[10px] font-bold text-slate-300 mb-1.5"></div>
             <h2 id="result-title" class="text-xl font-black text-white mb-0.5">Base Destroyed!</h2>
             <p id="result-sub" class="text-xs text-slate-400 mb-1.5">You earned <span id="result-coins" class="text-amber-300 font-extrabold">0</span> coins this round.</p>
             <div id="result-glory-box" class="hidden mb-2.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500/20 via-yellow-400/25 to-amber-500/20 border border-amber-300/70 text-amber-200 text-[11px] font-black tracking-wide">
@@ -217,7 +790,7 @@
             <div id="ad-box" class="mb-3">
               <button id="btn-rewarded-ad" type="button" class="btn-press w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-md hover:brightness-110 transition">
                 <span>🎬</span>
-                <span id="ad-btn-text">SIMULATE REWARDED AD (2x COINS)</span>
+                <span id="ad-btn-text">CLAIM 2x BONUS (PREVIEW)</span>
               </button>
               <div id="ad-progress-wrap" class="hidden w-full bg-slate-800 rounded-lg h-2 mt-2 overflow-hidden">
                 <div id="ad-progress-bar" class="bg-amber-400 h-full w-0 transition-all duration-100"></div>
@@ -289,38 +862,37 @@
         </div>
       </div>
 
-      <!-- Bottom Status / Freeze + 3D Hero Selector + Hero Charge Bar -->
-      <footer class="px-2.5 py-2 bg-slate-900/95 border-t border-slate-700/80 flex items-center justify-between gap-2 shrink-0 z-20">
-        <div class="flex items-center gap-1 shrink-0">
-          <button id="btn-freeze" type="button" class="btn-press px-2 py-1.5 rounded-xl bg-cyan-500/20 border border-cyan-400/60 text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-45 disabled:cursor-not-allowed font-extrabold text-[10px] flex items-center gap-0.5 transition" title="Freeze Enemies (Key: F)">
-            <span>❄️</span>
-            <span id="freeze-label">FRZ</span>
+      <!-- Decluttered Thumb-Friendly Bottom Controls -->
+      <footer id="game-footer" class="px-2.5 py-2 bg-slate-900/95 border-t border-slate-700/80 flex flex-col gap-1.5 shrink-0 z-20">
+        <!-- Row 1: Big Action Pills (Freeze, Manual Hero Drop, Ultimate) -->
+        <div class="grid grid-cols-3 gap-1.5">
+          <button id="btn-freeze" type="button" class="action-pill btn-press" title="Freeze Enemies (Key: F)">
+            <span id="freeze-fill" class="pill-fill bg-cyan-400"></span>
+            <span class="pill-content"><span>❄️</span><span id="freeze-label">FREEZE</span></span>
           </button>
-          <button id="btn-ultimate" type="button" class="btn-press px-2 py-1.5 rounded-xl bg-slate-800 border border-slate-600 text-slate-400 disabled:opacity-65 disabled:cursor-not-allowed font-black text-[10px] flex items-center gap-0.5 transition" title="Special Move: 50% HP Blast (Key: U)">
-            <span>💥</span>
-            <span id="ult-label">0%</span>
+          <button id="btn-hero-drop" type="button" class="action-pill btn-press" title="Drop Selected Hero (Key: H)">
+            <span id="champ-bar" class="pill-fill bg-amber-400"></span>
+            <span class="pill-content"><span id="champ-icon">⚡</span><span id="champ-name">0%</span></span>
+          </button>
+          <button id="btn-ultimate" type="button" class="action-pill btn-press" title="Special Move: 50% HP Blast (Key: U)">
+            <span id="ult-fill" class="pill-fill bg-rose-500"></span>
+            <span class="pill-content"><span>💥</span><span id="ult-label">0%</span></span>
           </button>
         </div>
-        <div id="hero-picker" class="flex items-center gap-1 shrink-0 bg-slate-950/70 p-0.5 rounded-xl border border-slate-700/80">
-          <button type="button" data-hero="thunder" class="btn-press w-7 h-7 rounded-lg flex items-center justify-center text-sm transition bg-amber-500/35 border border-amber-300 shadow-sm" title="Thunder Titan (Chain Lightning)">⚡</button>
-          <button type="button" data-hero="fire" class="btn-press w-7 h-7 rounded-lg flex items-center justify-center text-sm transition bg-slate-800 border border-transparent opacity-65 hover:opacity-100" title="Pyro Blaze (Fire Nova)">🔥</button>
-          <button type="button" data-hero="ice" class="btn-press w-7 h-7 rounded-lg flex items-center justify-center text-sm transition bg-slate-800 border border-transparent opacity-65 hover:opacity-100" title="Frost Knight (Cryo Pulse)">❄️</button>
-        </div>
-        <div class="flex-1 min-w-0">
-          <div class="flex items-center justify-between text-[10px] font-bold mb-0.5">
-            <span id="champ-name" class="text-amber-300 tracking-wide truncate">THUNDER</span>
-            <span id="champ-pct" class="text-slate-300 tabular-nums">0%</span>
+        <!-- Row 2: Hero Selector + Swarm Counter -->
+        <div class="flex items-center justify-between gap-2">
+          <div id="hero-picker" class="flex items-center gap-1">
+            <button type="button" data-hero="thunder" class="hero-chip active btn-press" title="Thunder Titan (vs Armored Brutes)">⚡ <span>Thunder</span></button>
+            <button type="button" data-hero="fire" class="hero-chip btn-press" title="Pyro Blaze (vs Splitters)">🔥 <span>Pyro</span></button>
+            <button type="button" data-hero="ice" class="hero-chip btn-press" title="Frost Knight (vs Dashers)">❄️ <span>Frost</span></button>
           </div>
-          <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden border border-slate-700">
-            <div id="champ-bar" class="h-full bg-gradient-to-r from-amber-400 to-yellow-300 w-0 transition-all duration-75"></div>
-          </div>
-        </div>
-        <div class="text-right shrink-0">
-          <div class="text-[9px] font-bold text-slate-400">SWARM</div>
-          <div class="text-[11px] font-black tabular-nums">
-            <span id="hud-blue-count" class="text-sky-400">0</span>
-            <span class="text-slate-500 mx-0.5">:</span>
-            <span id="hud-red-count" class="text-rose-400">0</span>
+          <div class="text-right shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-950/70 border border-slate-700/80">
+            <span class="text-[9px] font-bold text-slate-400">SWARM</span>
+            <span class="text-[11px] font-black tabular-nums">
+              <span id="hud-blue-count" class="text-sky-400">0</span>
+              <span class="text-slate-500 mx-0.5">:</span>
+              <span id="hud-red-count" class="text-rose-400">0</span>
+            </span>
           </div>
         </div>
       </footer>
@@ -411,7 +983,7 @@
           dark: '#92400e',
           ring: '#fde047',
           textClass: 'text-amber-300 tracking-wide truncate',
-          barClass: 'h-full bg-gradient-to-r from-amber-400 to-yellow-300 w-0 transition-all duration-75',
+          barClass: 'h-full bg-gradient-to-r from-amber-400 to-yellow-300 w-0',
           activeBtn: 'btn-press w-7 h-7 rounded-lg flex items-center justify-center text-sm transition bg-amber-500/35 border border-amber-300 shadow-sm',
           cooldown: 1.55
         },
@@ -424,7 +996,7 @@
           dark: '#9a3412',
           ring: '#fb7185',
           textClass: 'text-orange-300 tracking-wide truncate',
-          barClass: 'h-full bg-gradient-to-r from-red-500 to-orange-400 w-0 transition-all duration-75',
+          barClass: 'h-full bg-gradient-to-r from-red-500 to-orange-400 w-0',
           activeBtn: 'btn-press w-7 h-7 rounded-lg flex items-center justify-center text-sm transition bg-orange-500/35 border border-orange-300 shadow-sm',
           cooldown: 1.45
         },
@@ -437,7 +1009,7 @@
           dark: '#155e75',
           ring: '#67e8f9',
           textClass: 'text-cyan-300 tracking-wide truncate',
-          barClass: 'h-full bg-gradient-to-r from-cyan-400 to-sky-300 w-0 transition-all duration-75',
+          barClass: 'h-full bg-gradient-to-r from-cyan-400 to-sky-300 w-0',
           activeBtn: 'btn-press w-7 h-7 rounded-lg flex items-center justify-center text-sm transition bg-cyan-500/35 border border-cyan-300 shadow-sm',
           cooldown: 1.6
         }
@@ -644,6 +1216,32 @@
         obsidian:{ bgTop: '#94a3b8', bgMid: '#cbd5e1', bgBot: '#94a3b8', rail: '#1e1b4b', grass: '#312e81', stripe: 'rgba(30, 27, 75, 0.22)' }
       };
 
+      // --- Medals, Kingdom Map & Daily Bonus Definitions ---
+      const MEDAL_DEFS = [
+        { id: 'first_blood', icon: '🏅', name: 'First Blood', desc: 'Win your first siege battle' },
+        { id: 'boss_slayer', icon: '👑', name: 'Boss Slayer', desc: 'Defeat a Boss Warlord' },
+        { id: 'vanguard', icon: '⚔️', name: 'Vanguard', desc: 'Win 5 siege battles' },
+        { id: 'combo_master', icon: '🔥', name: 'Combo Master', desc: 'Reach a ×40 Combo Fever' },
+        { id: 'endless_hero', icon: '♾️', name: 'Endless Hero', desc: 'Survive Wave 5 in Endless Mode' },
+        { id: 'war_legend', icon: '🛡️', name: 'War Legend', desc: 'Conquer Level 10+' },
+        { id: 'obsidian_lord', icon: '💎', name: 'Obsidian Lord', desc: 'Conquer Level 100+' },
+        { id: 'valhalla_king', icon: '⚡', name: 'Valhalla King', desc: 'Conquer Level 1,000+' },
+        { id: 'eternal_sovereign', icon: '🌟', name: 'Eternal Sovereign', desc: 'Conquer Level 1,500' }
+      ];
+
+      const MAP_MILESTONES = [
+        { level: 1, name: 'First Gate', tag: 'Meadow', kind: 'normal' },
+        { level: 3, name: 'Iron Warden', tag: 'Boss', kind: 'boss' },
+        { level: 10, name: 'Final Citadel', tag: 'Mega Boss', kind: 'mega' },
+        { level: 100, name: 'Obsidian Citadel', tag: 'Century', kind: 'mega' },
+        { level: 250, name: 'Stormhold Keep', tag: 'Elite', kind: 'boss' },
+        { level: 500, name: 'Celestial Bastion', tag: 'Mythic', kind: 'mega' },
+        { level: 1000, name: 'Valhalla Gate', tag: 'Legend', kind: 'mega' },
+        { level: 1500, name: 'Eternal Throne', tag: 'Finale', kind: 'mega' }
+      ];
+
+      const DAILY_REWARDS = [100, 150, 220, 300, 420, 600, 1000];
+
       // --- Persistent Save State ---
       const STORAGE_KEY = 'mob_surge_prototype_v2';
       let save = {
@@ -655,7 +1253,18 @@
         archerLvl: 1,
         ownedSkins: ['classic'],
         activeSkin: 'classic',
-        activeHero: 'thunder'
+        activeHero: 'thunder',
+        wins: 0,
+        achievements: [],
+        levelStars: {},
+        bestCombo: 0,
+        bossesSlain: 0,
+        totalMobs: 0,
+        endlessBest: 0,
+        dailyLastClaim: '',
+        dailyStreak: 0,
+        tutorialDone: false,
+        settings: { sfx: true, music: true, haptics: true, quality: 'high' }
       };
 
       function loadSave() {
@@ -665,13 +1274,35 @@
             const parsed = JSON.parse(raw);
             if (parsed && typeof parsed.level === 'number') {
               save = Object.assign(save, parsed);
+              save.level = Math.max(1, Math.min(1500, Math.floor(save.level) || 1));
+              save.coins = Math.max(0, Math.floor(Number(save.coins) || 0));
+              save.rateLvl = Math.max(1, Math.floor(Number(save.rateLvl) || 1));
+              save.powerLvl = Math.max(1, Math.floor(Number(save.powerLvl) || 1));
+              save.champLvl = Math.max(1, Math.floor(Number(save.champLvl) || 1));
+              save.archerLvl = Math.max(1, Math.floor(Number(save.archerLvl) || 1));
+              save.wins = Math.max(0, Math.floor(Number(save.wins) || 0));
+              save.bestCombo = Math.max(0, Math.floor(Number(save.bestCombo) || 0));
+              save.bossesSlain = Math.max(0, Math.floor(Number(save.bossesSlain) || 0));
+              save.totalMobs = Math.max(0, Math.floor(Number(save.totalMobs) || 0));
+              save.endlessBest = Math.max(0, Math.floor(Number(save.endlessBest) || 0));
+              save.dailyStreak = Math.max(0, Math.min(7, Math.floor(Number(save.dailyStreak) || 0)));
+              if (typeof save.dailyLastClaim !== 'string') save.dailyLastClaim = '';
+              if (!save.levelStars || typeof save.levelStars !== 'object') save.levelStars = {};
               if (!Array.isArray(save.ownedSkins) || save.ownedSkins.length === 0) save.ownedSkins = ['classic'];
-              if (!save.activeSkin) save.activeSkin = 'classic';
+              if (!Array.isArray(save.achievements)) save.achievements = [];
+              if (!save.activeSkin || !SKINS.some(s => s.id === save.activeSkin)) save.activeSkin = 'classic';
               if (!save.activeHero || !HEROES[save.activeHero]) save.activeHero = 'thunder';
-              if (typeof save.archerLvl !== 'number' || save.archerLvl < 1) save.archerLvl = 1;
+              const s = parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {};
+              save.settings = {
+                sfx: s.sfx !== false,
+                music: s.music !== false,
+                haptics: s.haptics !== false,
+                quality: s.quality === 'low' ? 'low' : 'high'
+              };
             }
           }
         } catch (e) {}
+        soundEnabled = save.settings.sfx;
       }
 
       function persistSave() {
@@ -679,6 +1310,97 @@
           localStorage.setItem(STORAGE_KEY, JSON.stringify(save));
         } catch (e) {}
       }
+
+      function getTotalStars() {
+        return Object.values(save.levelStars || {}).reduce((acc, v) => acc + (Number(v) || 0), 0);
+      }
+
+      function todayKey() {
+        const d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      }
+
+      function isDailyClaimable() {
+        return save.dailyLastClaim !== todayKey();
+      }
+
+      // --- Haptic Vibration Helper (uses Capacitor Haptics if installed, falls back to navigator.vibrate) ---
+      const Haptics = {
+        pulse(type) {
+          if (!save.settings.haptics) return;
+          try {
+            const capHaptics = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics;
+            if (capHaptics && typeof capHaptics.impact === 'function') {
+              const style = type === 'heavy' ? 'HEAVY' : (type === 'medium' ? 'MEDIUM' : 'LIGHT');
+              capHaptics.impact({ style }).catch(() => {});
+              return;
+            }
+            if (navigator && typeof navigator.vibrate === 'function') {
+              const pattern = type === 'heavy' ? [28, 18, 40] : (type === 'victory' ? [22, 30, 22, 30, 45] : (type === 'medium' ? 18 : 9));
+              navigator.vibrate(pattern);
+            }
+          } catch (e) {}
+        }
+      };
+
+      // --- Optional Ad Service Abstraction (plug in @capacitor-community/admob before Play Store launch) ---
+      const AdService = {
+        hasRealAdMob() {
+          return !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AdMob);
+        },
+        showRewarded(onReward, onProgress, onDone) {
+          // NOTE: Replace this preview timer with real AdMob unit IDs once @capacitor-community/admob is installed.
+          if (this.hasRealAdMob()) {
+            const AdMob = window.Capacitor.Plugins.AdMob;
+            AdMob.showRewardVideoAd()
+              .then(() => { onReward(); onDone(); })
+              .catch(() => { onDone(); });
+            return;
+          }
+          let elapsed = 0;
+          const duration = 1600;
+          const timer = setInterval(() => {
+            elapsed += 50;
+            if (onProgress) onProgress(Math.min(100, (elapsed / duration) * 100));
+            if (elapsed >= duration) {
+              clearInterval(timer);
+              onReward();
+              onDone();
+            }
+          }, 50);
+        }
+      };
+
+      // --- Procedural Looping Battle Music Engine (zero external MP3 needed!) ---
+      const MusicEngine = {
+        timer: null,
+        step: 0,
+        playing: false,
+        start() {
+          if (this.playing || !save.settings.music) return;
+          if (!audioCtx) return;
+          this.playing = true;
+          const bassSeq = [73.42, 73.42, 87.31, 73.42, 65.41, 65.41, 82.41, 65.41]; // D minor war march
+          const leadSeq = [293.66, 0, 349.23, 0, 440.0, 392.0, 349.23, 329.63];
+          this.timer = setInterval(() => {
+            if (!save.settings.music || !audioCtx || audioCtx.state !== 'running' || gameState !== 'playing' || document.hidden) return;
+            const i = this.step % bassSeq.length;
+            this.step++;
+            playTone(bassSeq[i], 'triangle', 0.24, 0.022, bassSeq[i] * 0.96);
+            if (i % 2 === 0) playTone(55, 'sine', 0.09, 0.028, 32); // subtle war drum pulse
+            if (leadSeq[i] > 0 && (this.step % 16 < 8 || isBossLevel || isEndless)) {
+              playTone(leadSeq[i], 'sine', 0.16, 0.014, leadSeq[i]);
+            }
+          }, 290);
+        },
+        stop() {
+          this.playing = false;
+          if (this.timer) {
+            clearInterval(this.timer);
+            this.timer = null;
+          }
+        }
+      };
 
       function getCurrentSkin() {
         return SKINS.find(s => s.id === save.activeSkin) || SKINS[0];
@@ -841,13 +1563,29 @@
         if (redUnits.length === 0) return;
         const tx = isLeft ? 28 : W - 28;
         const ty = cannon.y + 4;
-        // Sort enemies by closeness to player's defense line (highest Y first = biggest threat!)
-        const sorted = redUnits.slice().sort((a, b) => b.y - a.y);
         const volleyCount = save.archerLvl >= 5 ? 3 : (save.archerLvl >= 3 ? 2 : 1);
         const arrowDmg = 0.9 + (save.archerLvl - 1) * 0.55;
 
+        // Pick top-N closest threats (largest Y) without cloning/sorting the whole array
+        const targets = [];
+        for (let i = 0; i < redUnits.length; i++) {
+          const ru = redUnits[i];
+          if (ru.hp <= 0) continue;
+          let inserted = false;
+          for (let t = 0; t < targets.length; t++) {
+            if (ru.y > targets[t].y) {
+              targets.splice(t, 0, ru);
+              inserted = true;
+              break;
+            }
+          }
+          if (!inserted && targets.length < volleyCount) targets.push(ru);
+          if (targets.length > volleyCount) targets.length = volleyCount;
+        }
+        if (targets.length === 0) return;
+
         for (let k = 0; k < volleyCount; k++) {
-          const target = sorted[k % sorted.length];
+          const target = targets[k % targets.length];
           const dx = target.x - tx;
           const dy = target.y - ty;
           const dist = Math.hypot(dx, dy) || 1;
@@ -888,6 +1626,9 @@
       function registerComboKill() {
         comboCount++;
         comboTimer = 3.2;
+        if (comboCount > levelMaxCombo) levelMaxCombo = comboCount;
+        if (comboCount > save.bestCombo) save.bestCombo = comboCount;
+        if (isEndless) endlessScore += 10 * getComboMultiplier();
       }
 
       function spawnLootBarrel() {
@@ -895,7 +1636,7 @@
         const by = H * (0.40 + Math.random() * 0.20);
         const rewards = ['triple', 'ult', 'coins'];
         const reward = rewards[Math.floor(Math.random() * rewards.length)];
-        const hp = Math.max(6, Math.round(6 + getBlueMobHp() * 3.5 + save.level * 0.5));
+        const hp = Math.max(6, Math.round(6 + getBlueMobHp() * 3.5 + currentLevel * 0.5));
         lootBarrels.push({
           x: bx, y: by, r: 17,
           hp, maxHp: hp,
@@ -915,9 +1656,9 @@
           startX: base.x,
           startY: base.y,
           tx, ty,
-          radius: 44 + Math.min(18, save.level * 0.4),
+          radius: 44 + Math.min(18, currentLevel * 0.4),
           progress: 0,
-          duration: Math.max(1.9, 2.4 - Math.min(0.45, save.level * 0.01))
+          duration: Math.max(1.9, 2.4 - Math.min(0.45, currentLevel * 0.01))
         });
       }
 
@@ -928,6 +1669,7 @@
         playTone(261.6, 'triangle', 0.6, 0.07, 255.0, 0.32);
       }
 
+      let rumbleNoiseBuffer = null;
       function playGodRumble(intensity) {
         if (!soundEnabled || !audioCtx) return;
         try {
@@ -956,16 +1698,22 @@
           subGain.connect(audioCtx.destination);
           sub.start(now);
           sub.stop(now + 0.95);
+          sub.onended = () => {
+            try { sub.disconnect(); lpf.disconnect(); subGain.disconnect(); } catch (e) {}
+          };
 
-          // Distorted Thunder Noise Burst for wrathful crack
-          const bufLen = Math.floor(audioCtx.sampleRate * 0.45);
-          const buffer = audioCtx.createBuffer(1, bufLen, audioCtx.sampleRate);
-          const data = buffer.getChannelData(0);
-          for (let i = 0; i < bufLen; i++) {
-            data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.35));
+          // Reuse cached thunder noise buffer instead of reallocating every call
+          if (!rumbleNoiseBuffer || rumbleNoiseBuffer.sampleRate !== audioCtx.sampleRate) {
+            const bufLen = Math.floor(audioCtx.sampleRate * 0.45);
+            const buffer = audioCtx.createBuffer(1, bufLen, audioCtx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufLen; i++) {
+              data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.35));
+            }
+            rumbleNoiseBuffer = buffer;
           }
           const noise = audioCtx.createBufferSource();
-          noise.buffer = buffer;
+          noise.buffer = rumbleNoiseBuffer;
           const nFilter = audioCtx.createBiquadFilter();
           nFilter.type = 'lowpass';
           nFilter.frequency.setValueAtTime(420, now);
@@ -977,6 +1725,9 @@
           nFilter.connect(nGain);
           nGain.connect(audioCtx.destination);
           noise.start(now);
+          noise.onended = () => {
+            try { noise.disconnect(); nFilter.disconnect(); nGain.disconnect(); } catch (e) {}
+          };
         } catch (e) {}
       }
 
@@ -1024,6 +1775,7 @@
           lp.frequency.setValueAtTime(isVillain ? 210 : 320, now);
           lp.frequency.exponentialRampToValueAtTime(95, now + 1.8);
 
+          const oscNodes = [];
           freqs.forEach((f, idx) => {
             const o = audioCtx.createOscillator();
             o.type = idx % 2 === 0 ? 'sawtooth' : 'triangle';
@@ -1035,6 +1787,7 @@
             g.connect(lp);
             o.start(now);
             o.stop(now + 1.9);
+            oscNodes.push([o, g]);
           });
 
           lp.connect(master);
@@ -1043,6 +1796,18 @@
           fb.connect(delay);
           delay.connect(audioCtx.destination);
           master.connect(audioCtx.destination);
+
+          // Properly break and disconnect the feedback loop after the reverb tail finishes
+          setTimeout(() => {
+            try {
+              fb.gain.value = 0;
+              oscNodes.forEach(([o, g]) => { o.disconnect(); g.disconnect(); });
+              lp.disconnect();
+              master.disconnect();
+              delay.disconnect();
+              fb.disconnect();
+            } catch (e) {}
+          }, 3600);
         } catch (e) {}
       }
 
@@ -1050,32 +1815,36 @@
       function speakRoyalDialogue(text, isVillain) {
         if (!soundEnabled) return;
         const now = performance.now();
-        if (now - lastVoiceTime < 3200) return;
+        if (now - lastVoiceTime < 2800) return;
         lastVoiceTime = now;
 
-        // Earth-shaking God-Voice Chord + Thunder Rumble + Subtle Arena Quake
-        playGodRumble(isVillain ? 1.05 : 0.85);
-        playMightyGodChord(isVillain);
-        screenShake = Math.max(screenShake, 4.2);
+        // Crisp synthesized war-horn / boss-roar audio cue (replaces robotic WebView TTS)
+        if (isVillain) {
+          playGodRumble(1.0);
+          playTone(98, 'sawtooth', 0.36, 0.085, 58);
+          playTone(73.4, 'triangle', 0.44, 0.09, 44, 0.08);
+          screenShake = Math.max(screenShake, 4.0);
+        } else {
+          playMightyGodChord(false);
+          playTone(196, 'triangle', 0.24, 0.06, 261.6, 0.04);
+          playTone(293.6, 'triangle', 0.28, 0.055, 392, 0.12);
+          screenShake = Math.max(screenShake, 2.8);
+        }
+      }
 
-        // Slow, deep, authoritative God-like voice delivery
-        try {
-          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-            window.speechSynthesis.cancel();
-            const utter = new SpeechSynthesisUtterance(text);
-            const godVoice = pickDeepVoice(isVillain);
-            if (godVoice) utter.voice = godVoice;
-            utter.rate = isVillain ? 0.68 : 0.74;   // Slow, dramatic, unhurried authority
-            utter.pitch = isVillain ? 0.28 : 0.40;  // Deep booming register without harsh buzzing
-            utter.volume = 1.0;
-            window.speechSynthesis.speak(utter);
-          }
-        } catch (e) {}
+      function sfxGateUpgrade() {
+        playTone(587, 'triangle', 0.08, 0.075, 880);
+        playTone(880, 'sine', 0.14, 0.07, 1318, 0.05);
+      }
+
+      function sfxCrowdCheer() {
+        [392, 494, 587, 784].forEach((f, i) => playTone(f, 'triangle', 0.26, 0.065, f * 1.02, i * 0.06));
       }
 
       function sfxVictory() {
+        sfxCrowdCheer();
         [523, 659, 784, 1046].forEach((f, i) => {
-          playTone(f, 'triangle', 0.22, 0.1, f * 1.03, i * 0.085);
+          playTone(f, 'triangle', 0.24, 0.1, f * 1.03, i * 0.085);
         });
       }
 
@@ -1103,34 +1872,65 @@
       const hudBlueCount = document.getElementById('hud-blue-count');
       const hudRedCount = document.getElementById('hud-red-count');
       const champBar = document.getElementById('champ-bar');
-      const champPct = document.getElementById('champ-pct');
+      const champIcon = document.getElementById('champ-icon');
       const champName = document.getElementById('champ-name');
+      const btnHeroDrop = document.getElementById('btn-hero-drop');
       const heroPicker = document.getElementById('hero-picker');
       const arenaBanner = document.getElementById('arena-banner');
       const comboBadge = document.getElementById('combo-badge');
       const tripleBadge = document.getElementById('triple-badge');
       const btnFreeze = document.getElementById('btn-freeze');
       const freezeLabel = document.getElementById('freeze-label');
+      const freezeFill = document.getElementById('freeze-fill');
       const btnUltimate = document.getElementById('btn-ultimate');
       const ultLabel = document.getElementById('ult-label');
+      const ultFill = document.getElementById('ult-fill');
       const dialogueBubble = document.getElementById('dialogue-bubble');
       const dlgSpeaker = document.getElementById('dlg-speaker');
       const dlgText = document.getElementById('dlg-text');
+      const tutorialHint = document.getElementById('tutorial-hint');
 
       const btnAutoFire = document.getElementById('btn-autofire');
       const btnSound = document.getElementById('btn-sound');
       const btnPause = document.getElementById('btn-pause');
       const btnStart = document.getElementById('btn-start');
+      const btnOpenMap = document.getElementById('btn-open-map');
+      const btnCloseMap = document.getElementById('btn-close-map');
+      const btnStartEndless = document.getElementById('btn-start-endless');
+      const btnOpenDaily = document.getElementById('btn-open-daily');
+      const btnCloseDaily = document.getElementById('btn-close-daily');
+      const btnClaimDaily = document.getElementById('btn-claim-daily');
+      const btnOpenMedals = document.getElementById('btn-open-medals');
+      const btnCloseMedals = document.getElementById('btn-close-medals');
+      const btnOpenMapPause = document.getElementById('btn-open-map-pause');
+      const btnOpenMedalsPause = document.getElementById('btn-open-medals-pause');
+      const btnHomePause = document.getElementById('btn-home-pause');
+      const btnToggleSfx = document.getElementById('btn-toggle-sfx');
+      const btnToggleMusic = document.getElementById('btn-toggle-music');
+      const btnToggleHaptics = document.getElementById('btn-toggle-haptics');
+      const btnToggleQuality = document.getElementById('btn-toggle-quality');
       const btnResume = document.getElementById('btn-resume');
       const btnRestartLevel = document.getElementById('btn-restart-level');
       const btnOpenShopPause = document.getElementById('btn-open-shop-pause');
       const btnResetSave = document.getElementById('btn-reset-save');
       const pauseLevelName = document.getElementById('pause-level-name');
-      const quickLevelBtns = document.getElementById('quick-level-btns');
-      const inputJumpLevel = document.getElementById('input-jump-level');
-      const btnJumpLevel = document.getElementById('btn-jump-level');
+      const inputMapLevel = document.getElementById('input-map-level');
+      const btnMapJump = document.getElementById('btn-map-jump');
+      const mapGrid = document.getElementById('map-grid');
+      const statsGrid = document.getElementById('stats-grid');
+      const medalsList = document.getElementById('medals-list');
+      const dailyGrid = document.getElementById('daily-grid');
+      const dailyStatusText = document.getElementById('daily-status-text');
+      const dailyDot = document.getElementById('daily-dot');
+      const homeLvlLabel = document.getElementById('home-lvl-label');
+      const homeStarsLabel = document.getElementById('home-stars-label');
+      const homeWinsLabel = document.getElementById('home-wins-label');
+      const resultStarReasons = document.getElementById('result-star-reasons');
 
       const overlayStart = document.getElementById('overlay-start');
+      const overlayMap = document.getElementById('overlay-map');
+      const overlayMedals = document.getElementById('overlay-medals');
+      const overlayDaily = document.getElementById('overlay-daily');
       const overlayPause = document.getElementById('overlay-pause');
       const overlayResult = document.getElementById('overlay-result');
 
@@ -1203,9 +2003,19 @@
       };
 
       let currentTheme = THEME_PALETTES.meadow;
+      let currentLevel = 1;
       let currentLevelName = 'First Gate';
       let currentBossHp = 46;
       let isMegaBoss = false;
+      let isEndless = false;
+      let endlessWave = 1;
+      let endlessScore = 0;
+      let levelElapsed = 0;
+      let levelMaxCombo = 0;
+      let enemyClosestRatio = 0;
+      let hitstopTimer = 0;
+      let slowMoTimer = 0;
+      let prevOverlayState = 'start';
 
       let blueUnits = [];
       let redUnits = [];
@@ -1223,7 +2033,17 @@
       let archerCooldownR = 1.65;
       let archerRecoilL = 0;
       let archerRecoilR = 0;
-      let noisePattern = null;
+      let needsRedraw = true;
+      let bgCache = null;
+      let bgCacheKey = '';
+      let spriteCache = null;
+      let glowCache = {};
+      const renderQueue = [];
+      const redBuckets = [];
+      const BUCKET_H = 36;
+      const heroButtons = Array.from(heroPicker.querySelectorAll('button[data-hero]'));
+      const hudCache = {};
+      let hudUpdateTimer = 0;
       let floatTexts = [];
       let comboCount = 0;
       let comboTimer = 0;
@@ -1263,21 +2083,207 @@
       }
 
       // --- Canvas Sizing ---
-      function buildNoiseTexture() {
-        const off = document.createElement('canvas');
-        off.width = 96;
-        off.height = 96;
-        const octx = off.getContext('2d');
-        const img = octx.createImageData(96, 96);
-        for (let i = 0; i < img.data.length; i += 4) {
-          const v = 115 + Math.floor(Math.random() * 55);
-          img.data[i] = v;
-          img.data[i + 1] = v;
-          img.data[i + 2] = v;
-          img.data[i + 3] = 15; // subtle tactile grain
+      // --- Offscreen Render Caches (eliminates per-frame ctx.filter, shadowBlur & background gradients) ---
+      function bakeTintedCanvas(img, filterStr) {
+        if (!img || !img.complete || img.naturalWidth === 0) return null;
+        if (!filterStr) return img;
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const octx = c.getContext('2d');
+        if (octx && typeof octx.filter === 'string') {
+          octx.filter = filterStr;
         }
-        octx.putImageData(img, 0, 0);
-        noisePattern = ctx.createPattern(off, 'repeat');
+        octx.drawImage(img, 0, 0);
+        return c;
+      }
+
+      function initSpriteCache() {
+        const blueFilters = {
+          classic: '',
+          cyber: 'hue-rotate(-25deg) saturate(1.45)',
+          emerald: 'hue-rotate(-75deg) saturate(1.3)',
+          solar: 'hue-rotate(155deg) saturate(1.35)',
+          royal: 'hue-rotate(55deg) saturate(1.4)',
+          hero_fire: 'hue-rotate(155deg) saturate(1.45) brightness(1.12)',
+          hero_thunder: 'sepia(0.55) saturate(1.8) brightness(1.14)',
+          hero_ice: 'hue-rotate(-25deg) brightness(1.24)'
+        };
+        const redFilters = {
+          normal: '',
+          hit: 'brightness(2.2)',
+          chilled: 'hue-rotate(175deg) brightness(1.25)',
+          dasher: 'hue-rotate(-70deg) saturate(1.4)',
+          splitter: 'hue-rotate(95deg) saturate(1.35)'
+        };
+        const cannonFilters = {
+          classic: '',
+          cyber: 'hue-rotate(-25deg) saturate(1.4)',
+          emerald: 'hue-rotate(-85deg) saturate(1.3)',
+          solar: 'hue-rotate(155deg) saturate(1.35)',
+          royal: 'hue-rotate(55deg) saturate(1.35)'
+        };
+
+        const cache = { blue: {}, red: {}, cannon: {} };
+        Object.keys(blueFilters).forEach(k => {
+          const f = blueFilters[k];
+          cache.blue[k] = {
+            r1: bakeTintedCanvas(blueRun1, f),
+            r2: bakeTintedCanvas(blueRun2, f),
+            fb: bakeTintedCanvas(blueSprite, f)
+          };
+        });
+        Object.keys(redFilters).forEach(k => {
+          const f = redFilters[k];
+          cache.red[k] = {
+            r1: bakeTintedCanvas(redRun1, f),
+            r2: bakeTintedCanvas(redRun2, f),
+            fb: bakeTintedCanvas(redSprite, f)
+          };
+        });
+        Object.keys(cannonFilters).forEach(k => {
+          cache.cannon[k] = bakeTintedCanvas(cannonSprite, cannonFilters[k]);
+        });
+        spriteCache = cache;
+      }
+
+      function makeRadialSprite(size, stops) {
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const gctx = c.getContext('2d');
+        const half = size / 2;
+        const grad = gctx.createRadialGradient(half, half, 0, half, half, half);
+        stops.forEach(([pos, col]) => grad.addColorStop(pos, col));
+        gctx.fillStyle = grad;
+        gctx.fillRect(0, 0, size, size);
+        return c;
+      }
+
+      function initGlowCache() {
+        glowCache = {
+          '#22d3ee': makeRadialSprite(64, [[0, 'rgba(34,211,238,0.82)'], [0.55, 'rgba(34,211,238,0.28)'], [1, 'rgba(34,211,238,0)']]),
+          '#c084fc': makeRadialSprite(64, [[0, 'rgba(192,132,252,0.82)'], [0.55, 'rgba(192,132,252,0.28)'], [1, 'rgba(192,132,252,0)']]),
+          '#84cc16': makeRadialSprite(64, [[0, 'rgba(132,204,22,0.78)'], [0.55, 'rgba(132,204,22,0.26)'], [1, 'rgba(132,204,22,0)']]),
+          '#fbbf24': makeRadialSprite(64, [[0, 'rgba(251,191,36,0.88)'], [0.55, 'rgba(251,191,36,0.32)'], [1, 'rgba(251,191,36,0)']]),
+          '#fde047': makeRadialSprite(64, [[0, 'rgba(253,224,71,0.9)'], [0.55, 'rgba(253,224,71,0.32)'], [1, 'rgba(253,224,71,0)']]),
+          '#fb7185': makeRadialSprite(64, [[0, 'rgba(251,113,133,0.82)'], [0.55, 'rgba(244,63,94,0.26)'], [1, 'rgba(244,63,94,0)']]),
+          '#fb923c': makeRadialSprite(64, [[0, 'rgba(251,146,60,0.88)'], [0.55, 'rgba(249,115,22,0.32)'], [1, 'rgba(249,115,22,0)']]),
+          '#67e8f9': makeRadialSprite(64, [[0, 'rgba(103,232,249,0.86)'], [0.55, 'rgba(34,211,238,0.28)'], [1, 'rgba(34,211,238,0)']]),
+          '#38bdf8': makeRadialSprite(64, [[0, 'rgba(56,189,248,0.82)'], [0.55, 'rgba(14,165,233,0.26)'], [1, 'rgba(14,165,233,0)']]),
+          '#34d399': makeRadialSprite(64, [[0, 'rgba(52,211,153,0.8)'], [0.55, 'rgba(16,185,129,0.26)'], [1, 'rgba(16,185,129,0)']]),
+          torch: makeRadialSprite(64, [[0, 'rgba(254,240,138,0.9)'], [0.42, 'rgba(249,115,22,0.38)'], [1, 'rgba(249,115,22,0)']]),
+          decal_scorch: makeRadialSprite(64, [[0, 'rgba(15,23,42,0.95)'], [0.65, 'rgba(124,45,18,0.55)'], [1, 'rgba(15,23,42,0)']]),
+          decal_frost: makeRadialSprite(64, [[0, 'rgba(165,243,252,1)'], [0.65, 'rgba(14,165,233,0.45)'], [1, 'rgba(14,165,233,0)']]),
+          decal_bolt: makeRadialSprite(64, [[0, 'rgba(254,240,138,0.85)'], [0.5, 'rgba(15,23,42,0.5)'], [1, 'rgba(15,23,42,0)']])
+        };
+      }
+
+      function drawGlowSprite(key, x, y, r, alpha) {
+        const sp = glowCache[key];
+        if (!sp) return;
+        const prev = ctx.globalAlpha;
+        ctx.globalAlpha = alpha === undefined ? prev : prev * alpha;
+        ctx.drawImage(sp, x - r, y - r, r * 2, r * 2);
+        ctx.globalAlpha = prev;
+      }
+
+      function buildBgCache() {
+        const themeKey = Object.keys(THEME_PALETTES).find(k => THEME_PALETTES[k] === currentTheme) || 'meadow';
+        const key = `${Math.round(W)}x${Math.round(H)}@${dpr}:${themeKey}:${arenaBgImg && arenaBgImg.complete && arenaBgImg.naturalWidth > 0 ? 1 : 0}`;
+        if (bgCache && bgCacheKey === key) return;
+        bgCacheKey = key;
+
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.floor(W * dpr));
+        c.height = Math.max(1, Math.floor(H * dpr));
+        const bctx = c.getContext('2d');
+        bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        if (arenaBgImg && arenaBgImg.complete && arenaBgImg.naturalWidth > 0) {
+          const imgRatio = arenaBgImg.naturalWidth / arenaBgImg.naturalHeight;
+          const canvasRatio = W / H;
+          let dw = W, dh = H, dx = 0, dy = 0;
+          if (canvasRatio > imgRatio) {
+            dh = W / imgRatio;
+            dy = (H - dh) / 2;
+          } else {
+            dw = H * imgRatio;
+            dx = (W - dw) / 2;
+          }
+          bctx.drawImage(arenaBgImg, dx, dy, dw, dh);
+
+          if (currentTheme === THEME_PALETTES.frost) {
+            bctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+            bctx.fillRect(0, 0, W, H);
+          } else if (currentTheme === THEME_PALETTES.dusk) {
+            bctx.fillStyle = 'rgba(67, 56, 202, 0.22)';
+            bctx.fillRect(0, 0, W, H);
+          } else if (currentTheme === THEME_PALETTES.desert) {
+            bctx.fillStyle = 'rgba(245, 158, 11, 0.16)';
+            bctx.fillRect(0, 0, W, H);
+          } else if (currentTheme === THEME_PALETTES.obsidian) {
+            bctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+            bctx.fillRect(0, 0, W, H);
+          }
+        } else {
+          const bgGrad = bctx.createLinearGradient(0, 0, W * 0.3, H);
+          bgGrad.addColorStop(0, currentTheme.bgTop);
+          bgGrad.addColorStop(0.52, currentTheme.bgMid);
+          bgGrad.addColorStop(1, currentTheme.bgBot);
+          bctx.fillStyle = bgGrad;
+          bctx.fillRect(0, 0, W, H);
+        }
+
+        // Diagonal sunlight wash
+        const sunGrad = bctx.createLinearGradient(0, 0, W * 0.92, H * 0.82);
+        sunGrad.addColorStop(0, 'rgba(254, 249, 195, 0.24)');
+        sunGrad.addColorStop(0.42, 'rgba(255, 255, 255, 0.04)');
+        sunGrad.addColorStop(1, 'rgba(9, 13, 24, 0.24)');
+        bctx.fillStyle = sunGrad;
+        bctx.fillRect(0, 0, W, H);
+
+        // Atmospheric horizon depth haze
+        const hazeGrad = bctx.createLinearGradient(0, 0, 0, H * 0.38);
+        hazeGrad.addColorStop(0, currentTheme === THEME_PALETTES.obsidian ? 'rgba(244, 63, 94, 0.16)' : (currentTheme === THEME_PALETTES.frost ? 'rgba(186, 230, 253, 0.22)' : 'rgba(254, 243, 199, 0.22)'));
+        hazeGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        bctx.fillStyle = hazeGrad;
+        bctx.fillRect(0, 0, W, H * 0.38);
+
+        // Perspective lane lines
+        bctx.strokeStyle = currentTheme.stripe;
+        bctx.lineWidth = 2;
+        bctx.setLineDash([12, 14]);
+        for (let k = 1; k <= 3; k++) {
+          const lx = (W / 4) * k;
+          bctx.beginPath();
+          bctx.moveTo(lx, 108);
+          bctx.lineTo(lx, cannon.y - 34);
+          bctx.stroke();
+        }
+        bctx.setLineDash([]);
+
+        // Royal carpet runner
+        const runnerW = Math.min(72, W * 0.18);
+        bctx.fillStyle = 'rgba(30, 58, 138, 0.12)';
+        bctx.fillRect(W / 2 - runnerW / 2, 95, runnerW, H - 125);
+        bctx.fillStyle = 'rgba(217, 119, 6, 0.26)';
+        bctx.fillRect(W / 2 - runnerW / 2, 95, 3, H - 125);
+        bctx.fillRect(W / 2 + runnerW / 2 - 3, 95, 3, H - 125);
+
+        // Side rampart edge shadows
+        bctx.fillStyle = 'rgba(15, 23, 42, 0.10)';
+        bctx.fillRect(0, 0, 10, H);
+        bctx.fillRect(W - 10, 0, 10, H);
+
+        // Cinematic edge vignette
+        const vig = bctx.createRadialGradient(W / 2, H * 0.48, Math.min(W, H) * 0.32, W / 2, H * 0.5, Math.max(W, H) * 0.72);
+        vig.addColorStop(0, 'rgba(15, 23, 42, 0)');
+        vig.addColorStop(1, 'rgba(9, 13, 24, 0.30)');
+        bctx.fillStyle = vig;
+        bctx.fillRect(0, 0, W, H);
+
+        bgCache = c;
       }
 
       function initAmbientMotes() {
@@ -1308,11 +2314,13 @@
         const rect = canvasWrap.getBoundingClientRect();
         W = Math.max(260, rect.width);
         H = Math.max(360, rect.height);
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        // Cap DPR at 1.5 to keep visuals sharp while cutting mobile GPU fill-rate by ~44%
+        dpr = Math.min(window.devicePixelRatio || 1, 1.5);
         canvas.width = Math.floor(W * dpr);
         canvas.height = Math.floor(H * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        if (!noisePattern) buildNoiseTexture();
+        if (!spriteCache) initSpriteCache();
+        if (!glowCache.torch) initGlowCache();
         if (ambientMotes.length === 0) initAmbientMotes();
 
         cannon.y = H - 56;
@@ -1330,6 +2338,9 @@
           g.x = Math.max(g.minX, Math.min(g.maxX, g.x));
         });
 
+        bgCacheKey = '';
+        buildBgCache();
+        needsRedraw = true;
         draw();
       }
 
@@ -1344,10 +2355,10 @@
         dlgSpeaker.textContent = speaker;
         dlgText.textContent = '"' + text + '"';
         if (isVillain) {
-          dialogueBubble.className = 'pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 max-w-[94%] px-4 py-2 rounded-2xl shadow-2xl border border-rose-400/70 z-20 bg-slate-950/90 backdrop-blur-md text-rose-100';
+          dialogueBubble.className = 'pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 max-w-[94%] px-4 py-2 rounded-2xl shadow-2xl border border-rose-400/70 z-20 bg-slate-950/90 text-rose-100';
           dlgSpeaker.className = 'text-[10px] font-black uppercase tracking-widest shrink-0 text-rose-400';
         } else {
-          dialogueBubble.className = 'pointer-events-none absolute bottom-[114px] left-1/2 -translate-x-1/2 max-w-[94%] px-4 py-2 rounded-2xl shadow-2xl border border-amber-400/75 z-20 bg-slate-950/90 backdrop-blur-md text-amber-50';
+          dialogueBubble.className = 'pointer-events-none absolute bottom-[114px] left-1/2 -translate-x-1/2 max-w-[94%] px-4 py-2 rounded-2xl shadow-2xl border border-amber-400/75 z-20 bg-slate-950/90 text-amber-50';
           dlgSpeaker.className = 'text-[10px] font-black uppercase tracking-widest shrink-0 text-amber-400';
         }
         dialogueTimer = 4.2;
@@ -1361,8 +2372,11 @@
         const hero = getCurrentHero();
         ultCharge = 0;
         ultFlash = 1.0;
+        hitstopTimer = 0.08;
+        slowMoTimer = 0.32;
         screenShake = Math.max(screenShake, 14);
         sfxUltimate();
+        Haptics.pulse('heavy');
 
         // Dialogue + Banner
         showBanner('💥 ' + hero.name + ' ULTIMATE! (50% HP)', 'bg-amber-500/95 text-slate-950 border-yellow-100', 2.2);
@@ -1401,11 +2415,63 @@
           triggerVictory();
           return;
         }
-        updateHud();
+        needsRedraw = true;
+        updateHud(true);
       }
 
-      // --- Level Setup ---
-      function buildLevel(lvl) {
+      // --- Manual Hero Deployment (drops onto densest enemy frontline or cannon lane!) ---
+      function dropSelectedHero() {
+        if (gameState !== 'playing' || cannon.champCharge < 100) return;
+        initAudio();
+        const heroCfg = getCurrentHero();
+        cannon.champCharge = 0;
+
+        // Target the closest dangerous enemy cluster (or player cannon lane if clear)
+        let dropX = cannon.x;
+        let dropY = Math.min(cannon.y - 46, H * 0.62);
+        if (redUnits.length > 0) {
+          let target = redUnits[0];
+          for (let i = 1; i < redUnits.length; i++) {
+            if (redUnits[i].hp > 0 && redUnits[i].y > target.y) target = redUnits[i];
+          }
+          dropX = Math.max(36, Math.min(W - 36, target.x));
+          dropY = Math.max(base.y + base.h + 26, Math.min(cannon.y - 52, target.y + 18));
+        }
+
+        spawnBlue(dropX, dropY, true, null, true, heroCfg.id);
+        addFloatText(dropX, dropY - 34, heroCfg.floatText, heroCfg.ring);
+        const hQuotes = HERO_QUOTES[heroCfg.id] || HERO_QUOTES.thunder;
+        showDialogue(heroCfg.name + ':', hQuotes[Math.floor(Math.random() * hQuotes.length)], false, true);
+        spawnShockwave(dropX, dropY, heroCfg.ring, 76);
+        spawnParticles(dropX, dropY, heroCfg.ring, save.settings.quality === 'low' ? 6 : 16);
+        spawnFloorDecal(dropX, dropY, 40, heroCfg.id === 'ice' ? 'frost' : (heroCfg.id === 'thunder' ? 'bolt' : 'scorch'));
+        sfxGiant();
+        Haptics.pulse('heavy');
+        hitstopTimer = 0.05;
+        screenShake = Math.max(screenShake, 9.0);
+        needsRedraw = true;
+        updateHud(true);
+      }
+
+      // --- Level Setup (Campaign & Endless Horde Mode) ---
+      const UPGRADE_TIERS = [
+        { op: 'sub', val: 2, hits: 5 },
+        { op: 'add', val: 1, hits: 6 },
+        { op: 'add', val: 3, hits: 8 },
+        { op: 'mul', val: 2, hits: 12 },
+        { op: 'mul', val: 3, hits: 0 }
+      ];
+
+      function buildLevel(lvl, endlessMode) {
+        isEndless = !!endlessMode;
+        endlessWave = 1;
+        endlessScore = 0;
+        levelElapsed = 0;
+        levelMaxCombo = 0;
+        enemyClosestRatio = 0;
+        hitstopTimer = 0;
+        slowMoTimer = 0;
+        currentLevel = lvl;
         blueUnits = [];
         redUnits = [];
         particles = [];
@@ -1425,7 +2491,7 @@
         comboTimer = 0;
         tripleTimer = 0;
         barrelSpawnTimer = 7.0;
-        catapultTimer = Math.max(3.6, 6.2 - save.level * 0.12);
+        catapultTimer = Math.max(3.6, 6.2 - currentLevel * 0.12);
         comboBadge.classList.add('hidden');
         tripleBadge.classList.add('hidden');
         initAmbientMotes();
@@ -1457,7 +2523,7 @@
         base.hitScale = 0;
         base.portalPulse = 0;
 
-        const addGate = (xRatio, yRatio, wRatio, op, val, speed, dir) => {
+        const addGate = (xRatio, yRatio, wRatio, op, val, speed, dir, upgradeable) => {
           const w = Math.max(74, Math.min(118, W * wRatio));
           const minX = w / 2 + 18;
           const maxX = W - w / 2 - 18;
@@ -1475,11 +2541,27 @@
             dir: dir || 1,
             minX,
             maxX,
-            flash: 0
+            flash: 0,
+            upgradeable: !!upgradeable,
+            upgTier: upgradeable ? 0 : -1,
+            upgHits: 0
           });
         };
 
-        if (lvl >= 1 && lvl <= HANDCRAFTED_LEVELS.length) {
+        if (isEndless) {
+          currentLevelName = 'ENDLESS HORDE';
+          currentTheme = THEME_PALETTES.obsidian;
+          isBossLevel = false;
+          isMegaBoss = false;
+          currentBossHp = 110;
+          base.maxHp = 99999;
+          base.hp = base.maxHp;
+          base.waveInterval = 2.6;
+          base.waveSize = 6;
+          addGate(0.25, 0.62, 0.26, 'sub', 2, 48, 1, true);
+          addGate(0.75, 0.62, 0.26, 'mul', 2, 48, -1, false);
+          addGate(0.50, 0.40, 0.25, 'shield', 1, 72, 1, false);
+        } else if (lvl >= 1 && lvl <= HANDCRAFTED_LEVELS.length) {
           const cfg = HANDCRAFTED_LEVELS[lvl - 1];
           currentLevelName = cfg.name;
           currentTheme = THEME_PALETTES[cfg.theme] || THEME_PALETTES.meadow;
@@ -1490,7 +2572,14 @@
           base.hp = base.maxHp;
           base.waveInterval = Math.max(2.6, cfg.waveInterval * 1.28);
           base.waveSize = cfg.waveSize;
-          cfg.gates.forEach(g => addGate(g.x, g.y, g.w, g.op, g.val, g.spd * 0.65, g.dir));
+          cfg.gates.forEach((g, idx) => {
+            const makeUpg = (lvl >= 2 && g.op === 'sub') || (lvl === 1 && idx === 1);
+            if (makeUpg && g.op === 'sub') {
+              addGate(g.x, g.y, g.w, 'sub', 2, g.spd * 0.65, g.dir, true);
+            } else {
+              addGate(g.x, g.y, g.w, g.op, g.val, g.spd * 0.65, g.dir, false);
+            }
+          });
         } else {
           // Scaled Campaign Mode (Levels 11–1,500)
           const themeKeys = Object.keys(THEME_PALETTES);
@@ -1542,13 +2631,33 @@
           }
         }
 
-        // Mark one multiplier gate as a Flipping Gate on Level 4+ (toggles between ×2 and -2 every ~4.5s!)
-        if (lvl >= 4) {
-          const candidate = gates.find(g => g.op === 'mul');
+        // Mark one multiplier gate as a Flipping Gate on Level 4+ (skip upgradeable gates!)
+        if (!isEndless && lvl >= 4) {
+          const candidate = gates.find(g => g.op === 'mul' && !g.upgradeable);
           if (candidate) {
             candidate.flips = true;
             candidate.flipTimer = 4.6;
             candidate.origVal = candidate.val;
+          }
+        }
+        // On Level 11+, make the negative gate a fun "Shoot to Upgrade" gate
+        if (!isEndless && lvl > HANDCRAFTED_LEVELS.length) {
+          const subGate = gates.find(g => g.op === 'sub');
+          if (subGate) {
+            subGate.upgradeable = true;
+            subGate.upgTier = 0;
+            subGate.upgHits = 0;
+            subGate.val = 2;
+          }
+        }
+
+        // Show Level 1 interactive drag tutorial until completed
+        if (tutorialHint) {
+          if (lvl === 1 && !save.tutorialDone && !isEndless && gameState === 'playing') {
+            tutorialHint.classList.remove('hidden');
+            tutorialHint.style.opacity = '1';
+          } else {
+            tutorialHint.classList.add('hidden');
           }
         }
 
@@ -1557,7 +2666,9 @@
 
         if (gameState === 'playing') {
           sfxWarHorn();
-          if (isMegaBoss) {
+          if (isEndless) {
+            showBanner('♾️ ENDLESS HORDE • WAVE 1', 'bg-purple-500/25 text-purple-200 border-purple-400/60', 2.2);
+          } else if (isMegaBoss) {
             showBanner('★ FINAL CITADEL • MEGA BOSS ★', 'bg-amber-500/95 text-slate-950 border-yellow-200', 2.6);
             showDialogue('DARK KING:', 'You stand at the gates of doom!', true, true);
           } else if (isBossLevel) {
@@ -1568,7 +2679,10 @@
           }
         }
 
-        updateHud();
+        bgCacheKey = '';
+        buildBgCache();
+        needsRedraw = true;
+        updateHud(true);
       }
 
       // --- Spawning Units ---
@@ -1582,6 +2696,7 @@
           return;
         }
         const baseHp = getBlueMobHp();
+        if (!isGiant) save.totalMobs = (save.totalMobs || 0) + 1;
         blueUnits.push({
           x: Math.max(20, Math.min(W - 20, x)),
           y,
@@ -1606,8 +2721,8 @@
 
       function spawnVillain(type, x, y, hpScale) {
         if (redUnits.length >= MAX_RED) return;
-        const enemyHp = (1 + (save.level - 1) * 0.36) * (hpScale || 1);
-        const speedBase = 48 + Math.random() * 12 + Math.min(18, save.level * 1.2);
+        const enemyHp = (1 + (currentLevel - 1) * 0.36) * (hpScale || 1);
+        const speedBase = 48 + Math.random() * 12 + Math.min(18, currentLevel * 1.2);
         const isBrute = type === 'brute';
         const isDasher = type === 'dasher';
         const isSplitter = type === 'splitter';
@@ -1638,6 +2753,18 @@
 
       function spawnRedWave() {
         base.portalPulse = 1.0;
+        if (isEndless) {
+          endlessWave++;
+          if (endlessWave % 5 === 0) {
+            currentBossHp = Math.round(120 + endlessWave * 28);
+            spawnBossUnit();
+            showBanner('♾️ WAVE ' + endlessWave + ' • BOSS!', 'bg-rose-600/95 text-amber-200 border-amber-300', 2.2);
+          } else if (endlessWave % 3 === 0) {
+            showBanner('♾️ ENDLESS WAVE ' + endlessWave, 'bg-purple-500/25 text-purple-200 border-purple-400/60', 1.5);
+          }
+          base.waveSize = Math.min(20, 6 + Math.floor(endlessWave * 0.7));
+          base.waveInterval = Math.max(1.85, 2.7 - endlessWave * 0.04);
+        }
         const count = base.waveSize;
         for (let i = 0; i < count; i++) {
           if (redUnits.length >= MAX_RED) break;
@@ -1645,14 +2772,14 @@
           const rx = base.x + spread;
           const ry = base.y + base.h / 2 + 8 + Math.random() * 16;
           let type = 'normal';
-          const bruteChance = Math.min(0.95, 0.55 + save.level * 0.03);
-          const dashChance = Math.min(0.92, 0.50 + save.level * 0.03);
-          const splitChance = Math.min(0.85, 0.45 + save.level * 0.025);
-          if ((i === 0 || (save.level >= 8 && i === 3)) && save.level >= 2 && Math.random() < bruteChance) {
+          const bruteChance = Math.min(0.95, 0.55 + currentLevel * 0.03);
+          const dashChance = Math.min(0.92, 0.50 + currentLevel * 0.03);
+          const splitChance = Math.min(0.85, 0.45 + currentLevel * 0.025);
+          if ((i === 0 || (currentLevel >= 8 && i === 3)) && currentLevel >= 2 && Math.random() < bruteChance) {
             type = 'brute';
-          } else if ((i === 1 || (save.level >= 6 && i === 4)) && save.level >= 2 && Math.random() < dashChance) {
+          } else if ((i === 1 || (currentLevel >= 6 && i === 4)) && currentLevel >= 2 && Math.random() < dashChance) {
             type = 'dasher';
-          } else if ((i === 2 || (save.level >= 10 && i === 5)) && save.level >= 4 && Math.random() < splitChance) {
+          } else if ((i === 2 || (currentLevel >= 10 && i === 5)) && currentLevel >= 4 && Math.random() < splitChance) {
             type = 'splitter';
           }
           spawnVillain(type, rx, ry, 1);
@@ -1664,7 +2791,7 @@
           x: base.x,
           y: base.y + base.h / 2 + 26,
           vx: 0,
-          vy: isMegaBoss ? 22 : (26 + Math.min(10, save.level * 0.8)),
+          vy: isMegaBoss ? 22 : (26 + Math.min(10, currentLevel * 0.8)),
           r: isMegaBoss ? 27 : 23,
           hp: currentBossHp,
           maxHp: currentBossHp,
@@ -1693,8 +2820,11 @@
 
       // --- Effects ---
       function spawnParticles(x, y, color, count) {
-        for (let i = 0; i < count; i++) {
-          if (particles.length > 160) break;
+        const isLow = save.settings && save.settings.quality === 'low';
+        const cap = isLow ? 55 : 140;
+        const n = isLow ? Math.max(1, Math.ceil(count * 0.45)) : count;
+        for (let i = 0; i < n; i++) {
+          if (particles.length > cap) break;
           const ang = Math.random() * Math.PI * 2;
           const spd = 45 + Math.random() * 130;
           particles.push({
@@ -1826,14 +2956,19 @@
           if (r.hp <= 0) {
             if (r.isBoss) {
               registerComboKill();
-              const bossReward = (isMegaBoss ? 120 : (30 + save.level * 6)) * getComboMultiplier();
+              save.bossesSlain = (save.bossesSlain || 0) + 1;
+              const bossReward = (isMegaBoss ? 120 : (30 + currentLevel * 6)) * getComboMultiplier();
               roundCoins += bossReward;
+              if (isEndless) endlessScore += 250;
+              hitstopTimer = 0.09;
+              slowMoTimer = 0.36;
+              Haptics.pulse('heavy');
               spawnParticles(r.x, r.y, '#fbbf24', 24);
               spawnShockwave(r.x, r.y, '#fbbf24', 65);
               addFloatText(r.x, r.y - 18, 'BOSS DOWN! +' + bossReward, '#fbbf24');
               showDialogue('BOSS:', VILLAIN_QUOTES.bossDown[Math.floor(Math.random() * VILLAIN_QUOTES.bossDown.length)], true, true);
               ultCharge = Math.min(100, ultCharge + 30);
-              screenShake = Math.max(screenShake, 9);
+              screenShake = Math.max(screenShake, 10);
             } else if (r.villainType === 'splitter') {
               registerComboKill();
               roundCoins += 3 * getComboMultiplier();
@@ -1872,16 +3007,30 @@
         sfxFreeze();
         showBanner('❄️ ENEMIES FROZEN!', 'bg-cyan-500/95 text-slate-950 border-cyan-100', 1.8);
         spawnShockwave(W / 2, H / 2, '#67e8f9', Math.max(W, H) * 0.55);
+        Haptics.pulse('medium');
         for (let i = 0; i < redUnits.length; i++) {
           spawnParticles(redUnits[i].x, redUnits[i].y, '#67e8f9', 5);
         }
-        updateHud();
+        needsRedraw = true;
+        updateHud(true);
       }
 
       // --- Update Loop ---
-      function update(dt) {
+      let heroReadyAnnounced = false;
+      function update(rawDt) {
+        if (hitstopTimer > 0) {
+          hitstopTimer = Math.max(0, hitstopTimer - rawDt);
+          return;
+        }
+        let timeScale = 1.0;
+        if (slowMoTimer > 0) {
+          slowMoTimer = Math.max(0, slowMoTimer - rawDt);
+          timeScale = 0.38;
+        }
+        const dt = rawDt * timeScale;
         animClock += dt;
         if (gameState !== 'playing') return;
+        levelElapsed += rawDt;
 
         const skin = getCurrentSkin();
 
@@ -1946,17 +3095,8 @@
             });
           }
 
-          if (cannon.champCharge >= 100) {
-            const heroCfg = getCurrentHero();
-            cannon.champCharge = 0;
-            spawnBlue(cannon.x, cannon.y - 28, true, null, false, heroCfg.id);
-            addFloatText(cannon.x, cannon.y - 48, heroCfg.floatText, heroCfg.ring);
-            const hQuotes = HERO_QUOTES[heroCfg.id] || HERO_QUOTES.thunder;
-            showDialogue(heroCfg.name + ':', hQuotes[Math.floor(Math.random() * hQuotes.length)], false, false);
-            spawnShockwave(cannon.x, cannon.y - 28, heroCfg.ring, 62);
-            sfxGiant();
-            screenShake = Math.max(screenShake, 8.0);
-          } else if (tripleTimer > 0) {
+          if (cannon.champCharge < 100) heroReadyAnnounced = false;
+          if (tripleTimer > 0) {
             spawnBlue(cannon.x, cannon.y - 26, false, null, false);
             spawnBlue(cannon.x - 18, cannon.y - 20, false, null, false);
             spawnBlue(cannon.x + 18, cannon.y - 20, false, null, false);
@@ -1970,6 +3110,12 @@
             ultCharge = Math.min(100, ultCharge + 0.85);
             screenShake = Math.max(screenShake, 1.8);
             sfxFire();
+          }
+          if (cannon.champCharge >= 100 && !heroReadyAnnounced) {
+            heroReadyAnnounced = true;
+            const hc = getCurrentHero();
+            addFloatText(cannon.x, cannon.y - 54, hc.name + ' READY! TAP ↓', hc.ring);
+            Haptics.pulse('light');
           }
         }
 
@@ -1987,7 +3133,7 @@
               g.flipTimer = 4.6;
               if (g.op === 'mul') {
                 g.op = 'sub';
-                g.val = Math.min(5, 2 + Math.floor(save.level / 4));
+                g.val = Math.min(5, 2 + Math.floor(currentLevel / 4));
               } else {
                 g.op = 'mul';
                 g.val = g.origVal || 2;
@@ -2024,11 +3170,11 @@
         }
 
         // Enemy Castle Catapult Attack Spawner (starts Level 2+, paused when frozen)
-        if (freezeTimer <= 0 && save.level >= 2) {
+        if (freezeTimer <= 0 && currentLevel >= 2) {
           catapultTimer -= dt;
           if (catapultTimer <= 0) {
             spawnCatapultAttack();
-            catapultTimer = Math.max(3.4, 6.8 - Math.min(3.2, save.level * 0.14));
+            catapultTimer = Math.max(3.4, 6.8 - Math.min(3.2, currentLevel * 0.14));
           }
         }
 
@@ -2057,6 +3203,7 @@
           let hit = false;
           for (let j = redUnits.length - 1; j >= 0; j--) {
             const r = redUnits[j];
+            if (r.hp <= 0) continue;
             const dx = a.x - r.x;
             const dy = a.y - r.y;
             if (dx * dx + dy * dy < (r.r + 5) * (r.r + 5)) {
@@ -2077,6 +3224,8 @@
             arrows.splice(i, 1);
           }
         }
+        // Immediately remove arrow-killed enemies so they cannot march or cause defeat
+        cleanupDefeatedEnemies();
 
         // Update Loot Barrels
         for (let i = lootBarrels.length - 1; i >= 0; i--) {
@@ -2095,6 +3244,7 @@
           }
           if (c.progress >= 1) {
             sfxCatapultBoom();
+            Haptics.pulse('medium');
             screenShake = Math.max(screenShake, 7.5);
             spawnFloorDecal(c.tx, c.ty, c.radius * 0.85, 'scorch');
             spawnShockwave(c.tx, c.ty, '#f97316', c.radius);
@@ -2110,6 +3260,7 @@
                   spawnParticles(bu.x, bu.y, '#34d399', 4);
                 } else if (bu.isGiant) {
                   bu.hp -= getBlueMobHp() * 1.8;
+                  if (bu.hp <= 0) blueUnits.splice(bIdx, 1);
                 } else {
                   blueUnits.splice(bIdx, 1);
                 }
@@ -2222,6 +3373,23 @@
               u.passed.add(g.id);
               g.flash = 1;
 
+              // "Shoot to Upgrade" Gate progression
+              if (g.upgradeable && g.upgTier >= 0 && g.upgTier < UPGRADE_TIERS.length - 1) {
+                g.upgHits++;
+                const need = UPGRADE_TIERS[g.upgTier].hits;
+                if (need > 0 && g.upgHits >= need) {
+                  g.upgHits = 0;
+                  g.upgTier++;
+                  const nextTier = UPGRADE_TIERS[g.upgTier];
+                  g.op = nextTier.op;
+                  g.val = nextTier.val;
+                  sfxGateUpgrade();
+                  Haptics.pulse('light');
+                  spawnShockwave(g.x, g.y, '#fde047', 42);
+                  addFloatText(g.x, g.y - 22, '▲ GATE UP!', '#fde047');
+                }
+              }
+
               if (g.op === 'mul') {
                 const extras = g.val - 1;
                 for (let k = 0; k < extras; k++) {
@@ -2284,6 +3452,7 @@
               hitBarrel = true;
               if (lb.hp <= 0) {
                 sfxBarrelBreak();
+                Haptics.pulse('medium');
                 spawnShockwave(lb.x, lb.y, '#fde047', 58);
                 spawnParticles(lb.x, lb.y, '#fbbf24', 18);
                 if (lb.reward === 'triple') {
@@ -2295,7 +3464,7 @@
                   addFloatText(lb.x, lb.y - 16, '💥 +60% ULTIMATE!', '#fde047');
                   showBanner('💥 ULTIMATE CHARGED!', 'bg-amber-500/95 text-slate-950 border-yellow-100', 1.8);
                 } else {
-                  const bonus = (35 + save.level * 8) * getComboMultiplier();
+                  const bonus = (35 + currentLevel * 8) * getComboMultiplier();
                   roundCoins += bonus;
                   addFloatText(lb.x, lb.y - 16, '🪙 +' + bonus + ' COINS!', '#fde047');
                 }
@@ -2312,20 +3481,26 @@
             u.y - u.r <= base.y + base.h / 2 &&
             Math.abs(u.x - base.x) <= base.w / 2 + u.r + 14
           ) {
-            base.hp = Math.max(0, base.hp - u.damage);
+            if (isEndless) {
+              // Endless mode: base hits convert directly into score & bonus coins!
+              roundCoins += u.isGiant ? 5 : 1;
+              endlessScore += u.damage * 4;
+            } else {
+              base.hp = Math.max(0, base.hp - u.damage);
+            }
             base.hitFlash = 1;
             base.hitScale = u.isGiant ? 1.0 : 0.45;
             roundCoins += u.isGiant ? 7 : 2;
             spawnParticles(u.x, base.y + base.h / 2, '#fbbf24', u.isGiant ? 12 : 5);
             sfxBaseHit();
             if (u.isGiant) {
-              addFloatText(base.x + (Math.random() - 0.5) * 32, base.y + 32, '-' + u.damage, '#fbbf24');
+              addFloatText(base.x + (Math.random() - 0.5) * 32, base.y + 32, isEndless ? ('+' + (u.damage * 4)) : ('-' + u.damage), '#fbbf24');
               spawnShockwave(u.x, base.y + base.h / 2, '#fbbf24', 42);
               screenShake = Math.max(screenShake, 6.5);
             }
             blueUnits.splice(i, 1);
 
-            if (base.hp <= 0) {
+            if (!isEndless && base.hp <= 0) {
               triggerVictory();
               return;
             }
@@ -2349,6 +3524,7 @@
         if (freezeTimer <= 0) {
           for (let i = redUnits.length - 1; i >= 0; i--) {
             const r = redUnits[i];
+            if (r.hp <= 0) continue;
             if (r.slowTimer > 0) r.slowTimer = Math.max(0, r.slowTimer - dt);
             const speedMult = r.slowTimer > 0 ? 0.38 : 1.0;
 
@@ -2372,13 +3548,13 @@
               if (r.abilityTimer <= 0) {
                 r.abilityTimer = isMegaBoss ? 3.2 : 4.2;
                 const roll = Math.random();
-                if (save.level >= 9 && roll < 0.4) {
+                if (currentLevel >= 9 && roll < 0.4) {
                   for (let m = -1; m <= 1; m++) {
                     spawnVillain('dasher', r.x + m * 24, r.y + 18, 0.9);
                   }
                   spawnShockwave(r.x, r.y, '#c084fc', 46);
                   addFloatText(r.x, r.y - 34, 'SUMMON!', '#e879f9');
-                } else if (save.level >= 6 && roll < 0.72) {
+                } else if (currentLevel >= 6 && roll < 0.72) {
                   spawnShockwave(r.x, r.y, '#fb7185', 110);
                   screenShake = Math.max(screenShake, 5);
                   addFloatText(r.x, r.y - 34, 'BLAST!', '#fda4af');
@@ -2432,51 +3608,78 @@
               triggerDefeat();
               return;
             }
+            const progressY = (r.y - base.y) / Math.max(1, defenseLineY - base.y);
+            if (progressY > enemyClosestRatio) enemyClosestRatio = progressY;
           }
         }
 
-        // Mob-vs-Mob Collision
+        // Mob-vs-Mob Collision (Y-bucketed spatial check + dead/negative-damage guard)
+        const numBuckets = Math.max(1, Math.ceil((H + 80) / BUCKET_H));
+        while (redBuckets.length < numBuckets) redBuckets.push([]);
+        for (let b = 0; b < numBuckets; b++) redBuckets[b].length = 0;
+        for (let j = 0; j < redUnits.length; j++) {
+          const r = redUnits[j];
+          if (r.hp <= 0) continue;
+          const idx = Math.max(0, Math.min(numBuckets - 1, Math.floor((r.y + 40) / BUCKET_H)));
+          redBuckets[idx].push(r);
+        }
+
         for (let i = blueUnits.length - 1; i >= 0; i--) {
           const b = blueUnits[i];
-          for (let j = redUnits.length - 1; j >= 0; j--) {
-            const r = redUnits[j];
-            const dx = b.x - r.x;
-            const dy = b.y - r.y;
-            const minDist = b.r + r.r;
-            if (dx * dx + dy * dy < minDist * minDist) {
-              const bTotal = b.hp + b.shield;
-              const rTotal = r.hp + (r.shield || 0);
-              const dmg = Math.min(bTotal, rTotal);
-              r.hitFlash = 1;
-              if (r.shield > 0) {
-                const rAbs = Math.min(r.shield, dmg);
-                r.shield -= rAbs;
-                r.hp -= (dmg - rAbs);
-                spawnParticles((b.x + r.x) / 2, (b.y + r.y) / 2, '#c084fc', 3);
-              } else {
-                r.hp -= dmg;
-              }
-              if (b.shield > 0) {
-                const absorbed = Math.min(b.shield, dmg);
-                b.shield -= absorbed;
-                b.hp -= (dmg - absorbed);
-                spawnParticles((b.x + r.x) / 2, (b.y + r.y) / 2, '#34d399', 4);
-              } else {
-                b.hp -= dmg;
-                spawnParticles((b.x + r.x) / 2, (b.y + r.y) / 2, skin.particle, 3);
-              }
-              sfxClash();
+          if (b.hp <= 0) {
+            blueUnits.splice(i, 1);
+            continue;
+          }
+          const bIdx = Math.max(0, Math.min(numBuckets - 1, Math.floor((b.y + 40) / BUCKET_H)));
+          const minB = Math.max(0, bIdx - 1);
+          const maxB = Math.min(numBuckets - 1, bIdx + 1);
+          let bDead = false;
 
-              if (b.hp > 0 && r.hp > 0) {
-                // Tactical frontline knockback recoil & war clash lunge
-                b.y += 4;
-                r.y -= 4;
-                b.clashLunge = 1;
-                r.clashLunge = 1;
-              }
-              if (b.hp <= 0) {
-                blueUnits.splice(i, 1);
-                break;
+          for (let bk = minB; bk <= maxB && !bDead; bk++) {
+            const list = redBuckets[bk];
+            for (let j = list.length - 1; j >= 0; j--) {
+              const r = list[j];
+              if (r.hp <= 0) continue;
+              const dx = b.x - r.x;
+              const dy = b.y - r.y;
+              const minDist = b.r + r.r;
+              if (dx * dx + dy * dy < minDist * minDist) {
+                const bTotal = Math.max(0, b.hp + b.shield);
+                const rTotal = Math.max(0, r.hp + (r.shield || 0));
+                const dmg = Math.min(bTotal, rTotal);
+                if (dmg <= 0) continue;
+                r.hitFlash = 1;
+                if (r.shield > 0) {
+                  const rAbs = Math.min(r.shield, dmg);
+                  r.shield -= rAbs;
+                  r.hp -= (dmg - rAbs);
+                  spawnParticles((b.x + r.x) / 2, (b.y + r.y) / 2, '#c084fc', 3);
+                } else {
+                  r.hp -= dmg;
+                }
+                if (b.shield > 0) {
+                  const absorbed = Math.min(b.shield, dmg);
+                  b.shield -= absorbed;
+                  b.hp -= (dmg - absorbed);
+                  spawnParticles((b.x + r.x) / 2, (b.y + r.y) / 2, '#34d399', 4);
+                } else {
+                  b.hp -= dmg;
+                  spawnParticles((b.x + r.x) / 2, (b.y + r.y) / 2, skin.particle, 3);
+                }
+                sfxClash();
+
+                if (b.hp > 0 && r.hp > 0) {
+                  // Tactical frontline knockback recoil & war clash lunge
+                  b.y += 4;
+                  r.y -= 4;
+                  b.clashLunge = 1;
+                  r.clashLunge = 1;
+                }
+                if (b.hp <= 0) {
+                  blueUnits.splice(i, 1);
+                  bDead = true;
+                  break;
+                }
               }
             }
           }
@@ -2532,7 +3735,11 @@
         }
 
         if (screenShake > 0) screenShake = Math.max(0, screenShake - dt * 28);
-        updateHud();
+        hudUpdateTimer -= dt;
+        if (hudUpdateTimer <= 0) {
+          hudUpdateTimer = 0.08;
+          updateHud(false);
+        }
       }
 
       // --- Drawing Helpers ---
@@ -2589,18 +3796,14 @@
 
       function drawHeavenLightPillar(x, y, rad, color, alpha) {
         ctx.save();
-        ctx.globalCompositeOperation = 'screen';
-        const colH = 74 + Math.sin(animClock * 5 + x * 0.05) * 14;
-        const g = ctx.createLinearGradient(x, y, x, y - colH);
-        g.addColorStop(0, color);
-        g.addColorStop(1, 'rgba(255, 255, 255, 0)');
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = g;
+        const colH = 70 + Math.sin(animClock * 5 + x * 0.05) * 10;
+        ctx.globalAlpha = alpha * 0.55;
+        ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.moveTo(x - rad * 0.9, y);
-        ctx.lineTo(x + rad * 0.9, y);
-        ctx.lineTo(x + rad * 0.32, y - colH);
-        ctx.lineTo(x - rad * 0.32, y - colH);
+        ctx.moveTo(x - rad * 0.85, y);
+        ctx.lineTo(x + rad * 0.85, y);
+        ctx.lineTo(x + rad * 0.25, y - colH);
+        ctx.lineTo(x - rad * 0.25, y - colH);
         ctx.closePath();
         ctx.fill();
         ctx.restore();
@@ -2613,105 +3816,37 @@
           ctx.translate((Math.random() - 0.5) * screenShake, (Math.random() - 0.5) * screenShake);
         }
 
-        // --- Unity URP-Style Painted 3D Castle Courtyard Background ---
-        if (arenaBgImg && arenaBgImg.complete && arenaBgImg.naturalWidth > 0) {
-          const imgRatio = arenaBgImg.naturalWidth / arenaBgImg.naturalHeight;
-          const canvasRatio = W / H;
-          let dw = W, dh = H, dx = 0, dy = 0;
-          if (canvasRatio > imgRatio) {
-            dh = W / imgRatio;
-            dy = (H - dh) / 2;
-          } else {
-            dw = H * imgRatio;
-            dx = (W - dw) / 2;
-          }
-          ctx.drawImage(arenaBgImg, dx, dy, dw, dh);
-
-          // Subtle biome color grading tint so all 5 level themes look distinct & cinematic
-          if (currentTheme === THEME_PALETTES.frost) {
-            ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
-            ctx.fillRect(0, 0, W, H);
-          } else if (currentTheme === THEME_PALETTES.dusk) {
-            ctx.fillStyle = 'rgba(67, 56, 202, 0.22)';
-            ctx.fillRect(0, 0, W, H);
-          } else if (currentTheme === THEME_PALETTES.desert) {
-            ctx.fillStyle = 'rgba(245, 158, 11, 0.16)';
-            ctx.fillRect(0, 0, W, H);
-          } else if (currentTheme === THEME_PALETTES.obsidian) {
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
-            ctx.fillRect(0, 0, W, H);
-          }
+        // --- Cached Static Courtyard Background (1 drawImage instead of 8 gradient/shape passes) ---
+        if (!bgCache) buildBgCache();
+        if (bgCache) {
+          ctx.drawImage(bgCache, 0, 0, W, H);
         } else {
-          const bgGrad = ctx.createLinearGradient(0, 0, W * 0.3, H);
-          bgGrad.addColorStop(0, currentTheme.bgTop);
-          bgGrad.addColorStop(0.52, currentTheme.bgMid);
-          bgGrad.addColorStop(1, currentTheme.bgBot);
-          ctx.fillStyle = bgGrad;
+          ctx.fillStyle = currentTheme.bgMid;
           ctx.fillRect(0, 0, W, H);
         }
 
-        // Diagonal volumetric golden sunbeams & Heaven-on-War God-Rays
-        const sunGrad = ctx.createLinearGradient(0, 0, W * 0.92, H * 0.82);
-        sunGrad.addColorStop(0, 'rgba(254, 249, 195, 0.26)');
-        sunGrad.addColorStop(0.42, 'rgba(255, 255, 255, 0.04)');
-        sunGrad.addColorStop(1, 'rgba(9, 13, 24, 0.24)');
-        ctx.fillStyle = sunGrad;
-        ctx.fillRect(0, 0, W, H);
-
-        // Sweeping Additive Cathedral God-Rays from upper-left sky
-        ctx.save();
-        ctx.globalCompositeOperation = 'screen';
-        const rayShift = Math.sin(animClock * 0.55) * 28 + ((cannon.x - W / 2) * -0.04);
-        for (let ri = 0; ri < 3; ri++) {
-          const rx0 = -30 + ri * (W * 0.36) + rayShift * (0.7 + ri * 0.2);
-          const rw = 58 + ri * 18;
-          const rg = ctx.createLinearGradient(rx0, 0, rx0 + W * 0.28, H * 0.78);
-          const rAlpha = 0.08 + Math.sin(animClock * 1.1 + ri * 2.1) * 0.025;
-          rg.addColorStop(0, 'rgba(254, 243, 199, ' + rAlpha.toFixed(3) + ')');
-          rg.addColorStop(0.65, 'rgba(253, 224, 71, ' + (rAlpha * 0.42).toFixed(3) + ')');
-          rg.addColorStop(1, 'rgba(254, 243, 199, 0)');
-          ctx.fillStyle = rg;
-          ctx.beginPath();
-          ctx.moveTo(rx0, 0);
-          ctx.lineTo(rx0 + rw, 0);
-          ctx.lineTo(rx0 + rw + W * 0.36, H * 0.85);
-          ctx.lineTo(rx0 + W * 0.22, H * 0.85);
-          ctx.closePath();
-          ctx.fill();
+        // Soft animated sun-ray sweep (skipped in LOW GFX mode for max FPS)
+        if (save.settings.quality !== 'low') {
+          const rayShift = Math.sin(animClock * 0.55) * 28 + ((cannon.x - W / 2) * -0.04);
+          ctx.fillStyle = 'rgba(254, 243, 199, 0.045)';
+          for (let ri = 0; ri < 3; ri++) {
+            const rx0 = -30 + ri * (W * 0.36) + rayShift * (0.7 + ri * 0.2);
+            const rw = 58 + ri * 18;
+            ctx.beginPath();
+            ctx.moveTo(rx0, 0);
+            ctx.lineTo(rx0 + rw, 0);
+            ctx.lineTo(rx0 + rw + W * 0.36, H * 0.85);
+            ctx.lineTo(rx0 + W * 0.22, H * 0.85);
+            ctx.closePath();
+            ctx.fill();
+          }
         }
-        ctx.restore();
 
-        // Atmospheric 3D Horizon Depth Haze behind enemy citadel
-        const hazeGrad = ctx.createLinearGradient(0, 0, 0, H * 0.38);
-        hazeGrad.addColorStop(0, currentTheme === THEME_PALETTES.obsidian ? 'rgba(244, 63, 94, 0.16)' : (currentTheme === THEME_PALETTES.frost ? 'rgba(186, 230, 253, 0.22)' : 'rgba(254, 243, 199, 0.22)'));
-        hazeGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-        ctx.fillStyle = hazeGrad;
-        ctx.fillRect(0, 0, W, H * 0.38);
-
-        // Lingering Scorch, Frost & Lightning Floor Decals
+        // Lingering Scorch, Frost & Lightning Floor Decals (pre-baked glow sprites)
         for (let i = 0; i < floorDecals.length; i++) {
           const d = floorDecals[i];
           const a = Math.min(1, d.life / d.maxLife) * 0.42;
-          ctx.save();
-          const dg = ctx.createRadialGradient(d.x, d.y, d.r * 0.1, d.x, d.y, d.r);
-          if (d.type === 'scorch') {
-            dg.addColorStop(0, 'rgba(15, 23, 42, ' + a.toFixed(2) + ')');
-            dg.addColorStop(0.65, 'rgba(124, 45, 18, ' + (a * 0.55).toFixed(2) + ')');
-            dg.addColorStop(1, 'rgba(15, 23, 42, 0)');
-          } else if (d.type === 'frost') {
-            dg.addColorStop(0, 'rgba(165, 243, 252, ' + (a * 1.1).toFixed(2) + ')');
-            dg.addColorStop(0.65, 'rgba(14, 165, 233, ' + (a * 0.45).toFixed(2) + ')');
-            dg.addColorStop(1, 'rgba(14, 165, 233, 0)');
-          } else {
-            dg.addColorStop(0, 'rgba(254, 240, 138, ' + (a * 0.85).toFixed(2) + ')');
-            dg.addColorStop(0.5, 'rgba(15, 23, 42, ' + (a * 0.5).toFixed(2) + ')');
-            dg.addColorStop(1, 'rgba(15, 23, 42, 0)');
-          }
-          ctx.fillStyle = dg;
-          ctx.beginPath();
-          ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
+          drawGlowSprite('decal_' + d.type, d.x, d.y, d.r, a);
         }
 
         // Animated Subtle Forward Chevrons / Road Tiles
@@ -2726,32 +3861,6 @@
           ctx.lineTo(W - 18, y);
           ctx.stroke();
         }
-
-        // Subtle Perspective Lane Lines
-        ctx.strokeStyle = currentTheme.stripe;
-        ctx.lineWidth = 2;
-        ctx.setLineDash([12, 14]);
-        for (let k = 1; k <= 3; k++) {
-          const lx = (W / 4) * k;
-          ctx.beginPath();
-          ctx.moveTo(lx, 108);
-          ctx.lineTo(lx, cannon.y - 34);
-          ctx.stroke();
-        }
-        ctx.setLineDash([]);
-
-        // --- Royal Carpet Runner Down Center of Courtyard ---
-        const runnerW = Math.min(72, W * 0.18);
-        ctx.fillStyle = 'rgba(30, 58, 138, 0.12)';
-        ctx.fillRect(W / 2 - runnerW / 2, 95, runnerW, H - 125);
-        ctx.fillStyle = 'rgba(217, 119, 6, 0.26)';
-        ctx.fillRect(W / 2 - runnerW / 2, 95, 3, H - 125);
-        ctx.fillRect(W / 2 + runnerW / 2 - 3, 95, 3, H - 125);
-
-        // --- Subtle Dynamic Rampart Lighting Overlay (lets painted 3D castle walls shine!) ---
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.10)';
-        ctx.fillRect(0, 0, 10, H);
-        ctx.fillRect(W - 10, 0, 10, H);
 
         // --- Flickering Royal Castle Wall Torches & War Clan Banners ---
         const torchYs = [H * 0.24, H * 0.52, H * 0.78];
@@ -2776,15 +3885,8 @@
             ctx.lineWidth = 1.1;
             ctx.stroke();
 
-            // Warm Radial Torchlight Glow
-            const tg = ctx.createRadialGradient(tx, ty, 2, tx, ty, 26 + flick);
-            tg.addColorStop(0, 'rgba(254, 240, 138, 0.85)');
-            tg.addColorStop(0.4, 'rgba(249, 115, 22, 0.35)');
-            tg.addColorStop(1, 'rgba(249, 115, 22, 0)');
-            ctx.fillStyle = tg;
-            ctx.beginPath();
-            ctx.arc(tx, ty, 26 + flick, 0, Math.PI * 2);
-            ctx.fill();
+            // Warm Pre-Baked Torchlight Glow
+            drawGlowSprite('torch', tx, ty, 26 + flick, 0.92);
 
             // Torch Flame Core
             ctx.fillStyle = '#fde047';
@@ -2961,7 +4063,7 @@
         ctx.font = '900 15px Inter, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(Math.ceil(base.hp) + ' HP', 0, -6);
+        ctx.fillText(isEndless ? ('WAVE ' + endlessWave) : (Math.ceil(base.hp) + ' HP'), 0, -6);
         ctx.restore();
 
         // --- 3D Extruded Multiplier & Shield Gates ---
@@ -3070,14 +4172,38 @@
           ctx.fillText(label, 0, 2);
           ctx.fillStyle = '#ffffff';
           ctx.fillText(label, 0, 0.5);
+
+          // "Shoot to Upgrade" progress bar & ▲ badge
+          if (g.upgradeable && g.upgTier >= 0 && g.upgTier < UPGRADE_TIERS.length - 1) {
+            const need = UPGRADE_TIERS[g.upgTier].hits || 1;
+            const prog = Math.min(1, g.upgHits / need);
+            const pbW = gw - 14;
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+            drawRoundedRect(-pbW / 2, gy - 9, pbW, 5.5, 2.75);
+            ctx.fill();
+            if (prog > 0) {
+              ctx.fillStyle = '#fde047';
+              drawRoundedRect(-pbW / 2, gy - 9, Math.max(4, pbW * prog), 5.5, 2.75);
+              ctx.fill();
+            }
+            ctx.fillStyle = '#fde047';
+            ctx.font = '900 8.5px Inter, sans-serif';
+            ctx.fillText('▲', gw / 2 - 8, gy + 7);
+          }
           ctx.restore();
         }
 
-        // --- Unified 3D Depth-Sorted Armies (X, Y, Z Perspective + Sun Vector Shadows + Smooth Cross-Fade) ---
+        // --- Unified 3D Depth-Sorted Armies (pre-baked tinted sprites, zero ctx.filter/shadowBlur) ---
         const frozen = freezeTimer > 0;
-        const renderQueue = [];
-        for (let i = 0; i < redUnits.length; i++) renderQueue.push({ isBlue: false, u: redUnits[i] });
-        for (let i = 0; i < blueUnits.length; i++) renderQueue.push({ isBlue: true, u: blueUnits[i] });
+        if (!spriteCache) initSpriteCache();
+        if (!glowCache.torch) initGlowCache();
+        renderQueue.length = 0;
+        for (let i = 0; i < redUnits.length; i++) {
+          if (redUnits[i].hp > 0) renderQueue.push({ isBlue: false, u: redUnits[i] });
+        }
+        for (let i = 0; i < blueUnits.length; i++) {
+          if (blueUnits[i].hp > 0) renderQueue.push({ isBlue: true, u: blueUnits[i] });
+        }
         renderQueue.sort((a, b) => a.u.y - b.u.y); // Painter's algorithm back-to-front along Y depth!
 
         for (let qIdx = 0; qIdx < renderQueue.length; qIdx++) {
@@ -3116,31 +4242,27 @@
               ctx.stroke();
             }
 
-            const hasPairR = (redRun1 && redRun1.complete && redRun1.naturalWidth > 0 && redRun2 && redRun2.complete && redRun2.naturalWidth > 0);
-            const fallbackR = redSprite && redSprite.complete && redSprite.naturalWidth > 0 ? redSprite : null;
-            if (hasPairR || fallbackR) {
+            let rKey = 'normal';
+            if (r.hitFlash > 0.25) rKey = 'hit';
+            else if (chilled) rKey = 'chilled';
+            else if (r.villainType === 'dasher') rKey = 'dasher';
+            else if (r.villainType === 'splitter' || r.villainType === 'mini') rKey = 'splitter';
+            const rSet = spriteCache && spriteCache.red ? spriteCache.red[rKey] : null;
+            const rImg = rSet ? (rSet.r1 && rSet.r2 ? (rSin >= 0 ? rSet.r1 : rSet.r2) : rSet.fb) : null;
+
+            if (rImg) {
+              const sz = rad * 3.05;
+              const anchorY = r.y + rad * 0.86 + bob + rLunge * 3.8 * dScale;
+              if (chilled) drawGlowSprite('#22d3ee', px, anchorY - sz * 0.45, sz * 0.56, 0.48);
+              else if (r.villainType === 'dasher') drawGlowSprite('#c084fc', px, anchorY - sz * 0.45, sz * 0.56, 0.48);
+              else if (r.villainType === 'splitter' || r.villainType === 'mini') drawGlowSprite('#84cc16', px, anchorY - sz * 0.45, sz * 0.52, 0.44);
+              else if (r.isBoss) drawGlowSprite('#fbbf24', px, anchorY - sz * 0.45, sz * 0.64, 0.62);
+
               ctx.save();
-              ctx.translate(px, r.y + rad * 0.86 + bob + rLunge * 3.8 * dScale);
+              ctx.translate(px, anchorY);
               ctx.rotate(rTilt);
               ctx.scale(rScaleX, rScaleY);
-              const sz = rad * 3.05;
-
-              if (chilled) { ctx.shadowColor = '#22d3ee'; ctx.shadowBlur = 12; }
-              else if (r.villainType === 'dasher') { ctx.shadowColor = '#c084fc'; ctx.shadowBlur = 12; }
-              else if (r.villainType === 'splitter' || r.villainType === 'mini') { ctx.shadowColor = '#84cc16'; ctx.shadowBlur = 11; }
-              else if (r.isBoss) { ctx.shadowColor = '#fbbf24'; ctx.shadowBlur = 18; }
-
-              if (r.hitFlash > 0.25) ctx.filter = 'brightness(2.2)';
-              else if (chilled) ctx.filter = 'hue-rotate(175deg) brightness(1.25)';
-              else if (r.villainType === 'dasher') ctx.filter = 'hue-rotate(-70deg) saturate(1.4)';
-              else if (r.villainType === 'splitter' || r.villainType === 'mini') ctx.filter = 'hue-rotate(95deg) saturate(1.35)';
-
-              // Crisp weighted war-stride pose cut (zero ghosting!) + expressive eye glint
-              if (hasPairR) {
-                ctx.drawImage(rSin >= 0 ? redRun1 : redRun2, -sz / 2, -sz * 0.94, sz, sz);
-              } else {
-                ctx.drawImage(fallbackR, -sz / 2, -sz * 0.94, sz, sz);
-              }
+              ctx.drawImage(rImg, -sz / 2, -sz * 0.94, sz, sz);
               if (!chilled && (r.isBoss || r.villainType === 'dasher' || rAir > 0.45)) {
                 // Fierce glowing war-cry eye flare
                 ctx.fillStyle = r.villainType === 'dasher' ? '#f0abfc' : '#fef08a';
@@ -3162,6 +4284,24 @@
               ctx.beginPath();
               ctx.arc(px, r.y + bob, rad + 5, 0, Math.PI * 2);
               ctx.stroke();
+            }
+
+            // Live elemental counter badge above special enemies (teaches players mid-battle!)
+            if (!r.isBoss && (r.isBrute || r.villainType === 'splitter' || r.villainType === 'dasher')) {
+              const badgeIcon = r.isBrute ? '⚡' : (r.villainType === 'splitter' ? '🔥' : '❄️');
+              const badgeBg = r.isBrute ? 'rgba(245,158,11,0.9)' : (r.villainType === 'splitter' ? 'rgba(249,115,22,0.9)' : 'rgba(6,182,212,0.9)');
+              const by = r.y + bob - rad - 13;
+              ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+              ctx.beginPath();
+              ctx.arc(px, by, 7.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = badgeBg;
+              ctx.lineWidth = 1.4;
+              ctx.stroke();
+              ctx.font = '900 8.5px Inter, sans-serif';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(badgeIcon, px, by + 0.5);
             }
 
             if (r.isBoss) {
@@ -3228,24 +4368,23 @@
               ctx.stroke();
             }
 
-            const hasPairB = (blueRun1 && blueRun1.complete && blueRun1.naturalWidth > 0 && blueRun2 && blueRun2.complete && blueRun2.naturalWidth > 0);
-            const fallbackB = blueSprite && blueSprite.complete && blueSprite.naturalWidth > 0 ? blueSprite : null;
-            if (hasPairB || fallbackB) {
+            const bKey = b.isGiant
+              ? ('hero_' + (b.heroType === 'fire' || b.heroType === 'ice' ? b.heroType : 'thunder'))
+              : (spriteCache && spriteCache.blue && spriteCache.blue[save.activeSkin] ? save.activeSkin : 'classic');
+            const bSet = spriteCache && spriteCache.blue ? spriteCache.blue[bKey] : null;
+            const bImg = bSet ? (bSet.r1 && bSet.r2 ? (bSin >= 0 ? bSet.r1 : bSet.r2) : bSet.fb) : null;
+
+            if (bImg) {
+              const sz = b.isGiant ? rad * 3.25 : rad * 3.0;
+              const anchorY = b.y + rad * 0.86 + bob - bLunge * 3.8 * dScale;
+              if (b.isGiant) {
+                drawGlowSprite(hCfg.ring, px, anchorY - sz * 0.46, sz * 0.68, 0.65);
+              }
+
               ctx.save();
-              ctx.translate(px, b.y + rad * 0.86 + bob - bLunge * 3.8 * dScale);
+              ctx.translate(px, anchorY);
               ctx.rotate(bTilt);
               ctx.scale(bScaleX, bScaleY);
-              const sz = b.isGiant ? rad * 3.25 : rad * 3.0;
-              if (b.isGiant) {
-                ctx.shadowColor = hCfg.ring;
-                ctx.shadowBlur = 18;
-                if (b.heroType === 'fire') ctx.filter = 'hue-rotate(155deg) saturate(1.45) brightness(1.12)';
-                else if (b.heroType === 'thunder') ctx.filter = 'sepia(0.55) saturate(1.8) brightness(1.14)';
-                else if (b.heroType === 'ice') ctx.filter = 'hue-rotate(-25deg) brightness(1.24)';
-              } else if (save.activeSkin === 'cyber') ctx.filter = 'hue-rotate(-25deg) saturate(1.45)';
-              else if (save.activeSkin === 'emerald') ctx.filter = 'hue-rotate(-75deg) saturate(1.3)';
-              else if (save.activeSkin === 'solar') ctx.filter = 'hue-rotate(155deg) saturate(1.35)';
-              else if (save.activeSkin === 'royal') ctx.filter = 'hue-rotate(55deg) saturate(1.4)';
 
               // Flowing royal soldier war-cape ribbon whipping behind the sprint!
               const capeCol = b.isGiant ? hCfg.ring : (save.activeSkin === 'solar' ? '#f97316' : (save.activeSkin === 'emerald' ? '#10b981' : '#2563eb'));
@@ -3261,12 +4400,7 @@
               ctx.fill();
               ctx.globalAlpha = 1;
 
-              // Crisp weighted war-stride pose cut (zero ghosting!)
-              if (hasPairB) {
-                ctx.drawImage(bSin >= 0 ? blueRun1 : blueRun2, -sz / 2, -sz * 0.94, sz, sz);
-              } else {
-                ctx.drawImage(fallbackB, -sz / 2, -sz * 0.94, sz, sz);
-              }
+              ctx.drawImage(bImg, -sz / 2, -sz * 0.94, sz, sz);
               // Hero mythic shoulder halo + commander battle-aura ring
               if (b.isGiant) {
                 ctx.strokeStyle = hCfg.ring;
@@ -3292,11 +4426,7 @@
 
             if (b.shield > 0) {
               const sR = rad + 3.8;
-              const sGrad = ctx.createRadialGradient(px - sR * 0.3, b.y + bob - sR * 0.3, sR * 0.2, px, b.y + bob, sR);
-              sGrad.addColorStop(0, 'rgba(167, 243, 208, 0.38)');
-              sGrad.addColorStop(0.7, 'rgba(16, 185, 129, 0.12)');
-              sGrad.addColorStop(1, 'rgba(52, 211, 153, 0.72)');
-              ctx.fillStyle = sGrad;
+              ctx.fillStyle = 'rgba(52, 211, 153, 0.22)';
               ctx.beginPath();
               ctx.arc(px, b.y + bob, sR, 0, Math.PI * 2);
               ctx.fill();
@@ -3307,26 +4437,28 @@
           }
         }
 
-        // --- Chain Lightning Bolts with Modern Additive Bloom ---
-        ctx.save();
-        ctx.shadowColor = '#fde047';
-        ctx.shadowBlur = 16;
+        // --- Chain Lightning Bolts (layered glow strokes, zero shadowBlur) ---
         for (let i = 0; i < lightningBolts.length; i++) {
           const lb = lightningBolts[i];
-          ctx.globalAlpha = Math.max(0, lb.life / lb.maxLife);
-          ctx.strokeStyle = lb.color;
-          ctx.lineWidth = 4;
+          const a = Math.max(0, lb.life / lb.maxLife);
           ctx.beginPath();
           lb.pts.forEach((pt, idx) => {
             if (idx === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
           });
+          ctx.globalAlpha = a * 0.35;
+          ctx.strokeStyle = lb.color;
+          ctx.lineWidth = 9;
+          ctx.stroke();
+          ctx.globalAlpha = a;
+          ctx.strokeStyle = lb.color;
+          ctx.lineWidth = 4;
           ctx.stroke();
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 1.6;
           ctx.stroke();
         }
-        ctx.restore();
+        ctx.globalAlpha = 1;
 
         // --- Tactical Moving Stone Barricades ---
         for (let bi = 0; bi < barricades.length; bi++) {
@@ -3417,14 +4549,11 @@
           const bx = gx;
           const by = gy - bz;
           const bRad = 10 + Math.sin(p * Math.PI) * 7.5;
-          ctx.save();
-          ctx.shadowColor = '#fb923c';
-          ctx.shadowBlur = 18;
+          drawGlowSprite('#fb923c', bx, by, bRad * 1.9, 0.72);
           draw3DSphere(bx, by, bRad, '#475569', '#fb923c', '#0f172a');
           ctx.strokeStyle = '#fde047';
           ctx.lineWidth = 2;
           ctx.stroke();
-          ctx.restore();
         }
 
         // --- Shockwaves ---
@@ -3482,36 +4611,48 @@
         ctx.closePath();
         ctx.fill();
 
-        // --- Left & Right Royal Archer Towers ---
+        // --- Left & Right Royal Archer Towers (Visible Evolution: Wood Lv1-2 -> Stone Lv3-4 -> Gold Lv5+!) ---
+        const towerTier = save.archerLvl >= 5 ? 3 : (save.archerLvl >= 3 ? 2 : 1);
+        const tBodyCol = towerTier === 3 ? '#78350f' : (towerTier === 2 ? '#334155' : '#5c3a21');
+        const tTrimCol = towerTier === 3 ? '#fbbf24' : (towerTier === 2 ? '#38bdf8' : '#b45309');
+        const tRoofCol = towerTier === 3 ? '#d97706' : (towerTier === 2 ? '#1e40af' : '#7c2d12');
+        const tBorderCol = towerTier === 3 ? '#fef08a' : (towerTier === 2 ? '#fbbf24' : '#d97706');
         [[28, archerRecoilL, true], [W - 28, archerRecoilR, false]].forEach(([tx, rec, isLeft]) => {
           const ty = cannon.y + 8 + rec * 2.5;
           // Tower shadow
           ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
           drawRoundedRect(tx - 17, ty - 8, 34, 42, 6);
           ctx.fill();
-          // Stone tower body
-          ctx.fillStyle = '#334155';
+          // Evolving tower body
+          ctx.fillStyle = tBodyCol;
           drawRoundedRect(tx - 15, ty - 14, 30, 44, 6);
           ctx.fill();
-          ctx.strokeStyle = '#0f172a';
+          ctx.strokeStyle = towerTier === 3 ? '#fef08a' : '#0f172a';
           ctx.lineWidth = 2;
           ctx.stroke();
-          // Royal blue banner trim
-          ctx.fillStyle = '#1d4ed8';
+          // Banner trim
+          ctx.fillStyle = tTrimCol;
           ctx.fillRect(tx - 13, ty - 4, 26, 7);
-          ctx.fillStyle = '#fbbf24';
+          ctx.fillStyle = towerTier === 3 ? '#ffffff' : '#fbbf24';
           ctx.fillRect(tx - 13, ty - 4, 26, 2);
-          // Pointed royal roof cap
-          ctx.fillStyle = '#1e40af';
+          // Pointed roof cap
+          ctx.fillStyle = tRoofCol;
           ctx.beginPath();
           ctx.moveTo(tx - 18, ty - 12);
-          ctx.lineTo(tx, ty - 31);
+          ctx.lineTo(tx, ty - (towerTier === 3 ? 35 : 31));
           ctx.lineTo(tx + 18, ty - 12);
           ctx.closePath();
           ctx.fill();
-          ctx.strokeStyle = '#fbbf24';
+          ctx.strokeStyle = tBorderCol;
           ctx.lineWidth = 1.6;
           ctx.stroke();
+          // Golden crown spire star on Lv 5+ Archer Tower
+          if (towerTier === 3) {
+            ctx.fillStyle = '#fef08a';
+            ctx.beginPath();
+            ctx.arc(tx, ty - 37, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
           // Tiny bow glow when firing
           if (rec > 0.3) {
             ctx.fillStyle = 'rgba(253, 224, 71, ' + (rec * 0.8).toFixed(2) + ')';
@@ -3520,20 +4661,25 @@
             ctx.fill();
           }
           // Level pip badge
-          ctx.fillStyle = '#fbbf24';
+          ctx.fillStyle = '#fef08a';
           ctx.font = '900 8px Inter, sans-serif';
           ctx.textAlign = 'center';
           ctx.fillText('L' + save.archerLvl, tx, ty + 16);
         });
 
-        // --- Flying Golden Arrows with Warm Glow ---
+        // --- Flying Golden Arrows (layered warm trail, zero shadowBlur) ---
         for (let i = 0; i < arrows.length; i++) {
           const a = arrows[i];
           ctx.save();
-          ctx.shadowColor = '#fbbf24';
-          ctx.shadowBlur = 9;
           ctx.translate(a.x, a.y);
           ctx.rotate(a.angle);
+          // Warm glow trail
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.34)';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(-12, 0);
+          ctx.lineTo(7, 0);
+          ctx.stroke();
           // Arrow shaft
           ctx.strokeStyle = '#fef08a';
           ctx.lineWidth = 2.2;
@@ -3613,28 +4759,32 @@
           ctx.fill();
         }
 
-        if (cannonSprite && cannonSprite.complete && cannonSprite.naturalWidth > 0) {
-          ctx.save();
+        // Visible Cannon Barrel Evolution (Twin side-barrels at Fire Rate Lv 3+, Royal Gold Triple barrels at Lv 5+!)
+        if (save.rateLvl >= 3 || tripleTimer > 0) {
+          const bCol = save.rateLvl >= 5 ? '#fbbf24' : '#94a3b8';
+          const bRim = save.rateLvl >= 5 ? '#fef08a' : '#334155';
+          ctx.fillStyle = bCol;
+          drawRoundedRect(-26, -24, 11, 26, 4);
+          ctx.fill();
+          drawRoundedRect(15, -24, 11, 26, 4);
+          ctx.fill();
+          ctx.strokeStyle = bRim;
+          ctx.lineWidth = 1.5;
+          drawRoundedRect(-26, -24, 11, 26, 4);
+          ctx.stroke();
+          drawRoundedRect(15, -24, 11, 26, 4);
+          ctx.stroke();
+        }
+        const cImg = spriteCache && spriteCache.cannon ? (spriteCache.cannon[save.activeSkin] || spriteCache.cannon.classic) : cannonSprite;
+        if (cImg && (cImg.width || cImg.naturalWidth)) {
           if (cannon.champCharge >= 95) {
             const hc = getCurrentHero();
-            ctx.shadowColor = hc.ring;
-            ctx.shadowBlur = 22;
+            drawGlowSprite(hc.ring, 0, -10, 56, 0.65);
           } else if (tripleTimer > 0) {
-            ctx.shadowColor = '#fb923c';
-            ctx.shadowBlur = 20;
-          }
-          if (save.activeSkin === 'cyber') {
-            ctx.filter = 'hue-rotate(-25deg) saturate(1.4)';
-          } else if (save.activeSkin === 'emerald') {
-            ctx.filter = 'hue-rotate(-85deg) saturate(1.3)';
-          } else if (save.activeSkin === 'solar') {
-            ctx.filter = 'hue-rotate(155deg) saturate(1.35)';
-          } else if (save.activeSkin === 'royal') {
-            ctx.filter = 'hue-rotate(55deg) saturate(1.35)';
+            drawGlowSprite('#fb923c', 0, -10, 54, 0.6);
           }
           const cSize = 86;
-          ctx.drawImage(cannonSprite, -cSize / 2, -cSize * 0.62, cSize, cSize);
-          ctx.restore();
+          ctx.drawImage(cImg, -cSize / 2, -cSize * 0.62, cSize, cSize);
         } else {
           draw3DSphere(0, 0, 22, skin.cannonBody, skin.cannonAccent, '#0f172a');
         }
@@ -3674,8 +4824,9 @@
         }
         ctx.globalAlpha = 1;
 
-        // --- Ambient Atmospheric Motes (Dust / Snow / Embers) ---
-        for (let i = 0; i < ambientMotes.length; i++) {
+        // --- Ambient Atmospheric Motes (reduced in LOW GFX mode) ---
+        const moteLimit = save.settings.quality === 'low' ? Math.min(8, ambientMotes.length) : ambientMotes.length;
+        for (let i = 0; i < moteLimit; i++) {
           const m = ambientMotes[i];
           ctx.globalAlpha = m.alpha;
           ctx.fillStyle = freezeTimer > 0 ? '#ecfeff' : (currentTheme === THEME_PALETTES.desert ? '#fef3c7' : (currentTheme === THEME_PALETTES.obsidian ? '#fb923c' : '#ffffff'));
@@ -3684,13 +4835,6 @@
           ctx.fill();
         }
         ctx.globalAlpha = 1;
-
-        // --- Subtle Cinematic Edge Vignette ---
-        const vig = ctx.createRadialGradient(W / 2, H * 0.48, Math.min(W, H) * 0.32, W / 2, H * 0.5, Math.max(W, H) * 0.72);
-        vig.addColorStop(0, 'rgba(15, 23, 42, 0)');
-        vig.addColorStop(1, 'rgba(9, 13, 24, 0.30)');
-        ctx.fillStyle = vig;
-        ctx.fillRect(0, 0, W, H);
 
         // --- Ultimate Flash Overlay ---
         if (ultFlash > 0.02) {
@@ -3718,74 +4862,267 @@
       }
 
       // --- UI & Shop Rendering ---
-      function updateHud() {
-        hudLevel.textContent = isMegaBoss
-          ? ('★ LVL ' + save.level)
-          : (isBossLevel ? ('👑 BOSS ' + save.level) : ('LVL ' + save.level));
-        hudLevel.className = isMegaBoss
-          ? 'px-2 py-1 rounded-lg bg-amber-500/25 border border-amber-400/70 text-amber-200 font-extrabold text-[11px] tracking-wide whitespace-nowrap'
-          : (isBossLevel
-            ? 'px-2 py-1 rounded-lg bg-rose-500/25 border border-rose-400/60 text-rose-300 font-extrabold text-[11px] tracking-wide whitespace-nowrap'
-            : 'px-2 py-1 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-300 font-extrabold text-[11px] tracking-wide whitespace-nowrap');
-        hudCoins.textContent = String(save.coins + roundCoins);
-        hudBlueCount.textContent = String(blueUnits.length);
-        hudRedCount.textContent = String(redUnits.length);
-        const hCfg = getCurrentHero();
-        const pct = Math.round(cannon.champCharge);
-        champName.textContent = hCfg.name;
-        champName.className = hCfg.textClass;
-        champBar.className = hCfg.barClass;
-        champBar.style.width = pct + '%';
-        champPct.textContent = pct + '%';
-        heroPicker.querySelectorAll('button[data-hero]').forEach(btn => {
-          const id = btn.getAttribute('data-hero');
-          if (id === save.activeHero) {
-            btn.className = HEROES[id].activeBtn;
-          } else {
-            btn.className = 'btn-press w-7 h-7 rounded-lg flex items-center justify-center text-sm transition bg-slate-800 border border-transparent opacity-65 hover:opacity-100';
-          }
-        });
+      function setHudText(key, el, val) {
+        if (hudCache[key] !== val) {
+          hudCache[key] = val;
+          el.textContent = val;
+        }
+      }
+      function setHudClass(key, el, cls) {
+        if (hudCache[key] !== cls) {
+          hudCache[key] = cls;
+          el.className = cls;
+        }
+      }
+      function updateHud(force) {
+        if (force) {
+          Object.keys(hudCache).forEach(k => delete hudCache[k]);
+        }
+        const lvlText = isEndless
+          ? ('♾️ W' + endlessWave)
+          : (isMegaBoss
+            ? ('★ LVL ' + save.level)
+            : (isBossLevel ? ('👑 BOSS ' + save.level) : ('LVL ' + save.level)));
+        setHudText('lvlTxt', hudLevel, lvlText);
+        const lvlCls = isEndless
+          ? 'px-2 py-1 rounded-lg bg-purple-500/25 border border-purple-400/60 text-purple-200 font-extrabold text-[11px] tracking-wide whitespace-nowrap'
+          : (isMegaBoss
+            ? 'px-2 py-1 rounded-lg bg-amber-500/25 border border-amber-400/70 text-amber-200 font-extrabold text-[11px] tracking-wide whitespace-nowrap'
+            : (isBossLevel
+              ? 'px-2 py-1 rounded-lg bg-rose-500/25 border border-rose-400/60 text-rose-300 font-extrabold text-[11px] tracking-wide whitespace-nowrap'
+              : 'px-2 py-1 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-300 font-extrabold text-[11px] tracking-wide whitespace-nowrap'));
+        setHudClass('lvlCls', hudLevel, lvlCls);
+        setHudText('coins', hudCoins, String(save.coins + roundCoins));
+        setHudText('bCnt', hudBlueCount, String(blueUnits.length));
+        setHudText('rCnt', hudRedCount, String(redUnits.length));
 
-        if (freezeTimer > 0) {
-          btnFreeze.disabled = true;
-          freezeLabel.textContent = freezeTimer.toFixed(1) + 's';
-        } else if (freezeCooldown > 0) {
-          btnFreeze.disabled = true;
-          freezeLabel.textContent = Math.ceil(freezeCooldown) + 's';
-        } else {
-          btnFreeze.disabled = (gameState !== 'playing');
-          freezeLabel.textContent = 'FRZ';
+        // Manual Hero Drop Pill
+        const hCfg = getCurrentHero();
+        const pct = Math.min(100, Math.round(cannon.champCharge));
+        const heroReady = pct >= 100 && gameState === 'playing';
+        const heroIconChar = hCfg.id === 'fire' ? '🔥' : (hCfg.id === 'ice' ? '❄️' : '⚡');
+        setHudText('cIcon', champIcon, heroIconChar);
+        setHudText('cName', champName, heroReady ? ('DROP ' + hCfg.name + '!') : (pct + '%'));
+        const wStr = pct + '%';
+        if (hudCache.cWidth !== wStr) {
+          hudCache.cWidth = wStr;
+          champBar.style.width = wStr;
+        }
+        const hBarCls = 'pill-fill ' + (hCfg.id === 'fire' ? 'bg-orange-400' : (hCfg.id === 'ice' ? 'bg-cyan-400' : 'bg-amber-400'));
+        setHudClass('cBarCls', champBar, hBarCls);
+        setHudClass('hBtnCls', btnHeroDrop, heroReady ? 'action-pill ready-hero btn-press' : 'action-pill btn-press');
+        const heroDis = !heroReady;
+        if (hudCache.hDis !== heroDis) {
+          hudCache.hDis = heroDis;
+          btnHeroDrop.disabled = heroDis;
         }
 
+        // Hero Chips
+        if (hudCache.hero !== save.activeHero) {
+          hudCache.hero = save.activeHero;
+          for (let i = 0; i < heroButtons.length; i++) {
+            const btn = heroButtons[i];
+            const id = btn.getAttribute('data-hero');
+            btn.className = (id === save.activeHero) ? 'hero-chip active btn-press' : 'hero-chip btn-press';
+          }
+        }
+
+        // Freeze Pill with smooth cooldown fill
+        let frzDisabled = false;
+        let frzTxt = 'FREEZE';
+        let frzFillPct = 100;
+        if (freezeTimer > 0) {
+          frzDisabled = true;
+          frzTxt = freezeTimer.toFixed(1) + 's';
+          frzFillPct = (freezeTimer / FREEZE_DURATION) * 100;
+        } else if (freezeCooldown > 0) {
+          frzDisabled = true;
+          frzTxt = Math.ceil(freezeCooldown) + 's';
+          frzFillPct = Math.max(0, (1 - freezeCooldown / FREEZE_COOLDOWN) * 100);
+        } else {
+          frzDisabled = (gameState !== 'playing');
+          frzFillPct = 100;
+        }
+        if (hudCache.frzDis !== frzDisabled) {
+          hudCache.frzDis = frzDisabled;
+          btnFreeze.disabled = frzDisabled;
+        }
+        const fFillStr = Math.round(frzFillPct) + '%';
+        if (hudCache.frzFill !== fFillStr) {
+          hudCache.frzFill = fFillStr;
+          freezeFill.style.width = fFillStr;
+        }
+        setHudClass('frzCls', btnFreeze, (!frzDisabled ? 'action-pill ready-freeze btn-press' : 'action-pill btn-press'));
+        setHudText('frzTxt', freezeLabel, frzTxt);
+
+        // Combo Badge
         const cMult = getComboMultiplier();
-        if (comboCount >= 5 && gameState === 'playing') {
-          comboBadge.classList.remove('hidden');
-          comboBadge.textContent = cMult >= 2 ? ('🔥 ' + comboCount + ' • ×' + cMult + ' FEVER') : ('🔥 ' + comboCount + ' HIT');
-          comboBadge.className = cMult >= 5
+        const showCombo = comboCount >= 5 && gameState === 'playing';
+        if (showCombo) {
+          if (hudCache.comboVis !== true) {
+            hudCache.comboVis = true;
+            comboBadge.classList.remove('hidden');
+          }
+          setHudText('comboTxt', comboBadge, cMult >= 2 ? ('🔥 ' + comboCount + ' • ×' + cMult + ' FEVER') : ('🔥 ' + comboCount + ' HIT'));
+          setHudClass('comboCls', comboBadge, cMult >= 5
             ? 'pointer-events-none absolute top-3 right-3 px-2.5 py-1 rounded-xl bg-rose-500 border border-yellow-200 text-white font-black text-[11px] shadow-lg z-20 tabular-nums animate-pulse'
             : (cMult >= 2
               ? 'pointer-events-none absolute top-3 right-3 px-2.5 py-1 rounded-xl bg-amber-400 border border-yellow-100 text-slate-950 font-black text-[11px] shadow-lg z-20 tabular-nums'
-              : 'pointer-events-none absolute top-3 right-3 px-2.5 py-1 rounded-xl bg-slate-900/90 border border-amber-400/60 text-amber-300 font-black text-[11px] shadow-lg z-20 tabular-nums');
-        } else {
+              : 'pointer-events-none absolute top-3 right-3 px-2.5 py-1 rounded-xl bg-slate-900/90 border border-amber-400/60 text-amber-300 font-black text-[11px] shadow-lg z-20 tabular-nums'));
+        } else if (hudCache.comboVis !== false) {
+          hudCache.comboVis = false;
           comboBadge.classList.add('hidden');
         }
 
-        if (tripleTimer > 0 && gameState === 'playing') {
-          tripleBadge.classList.remove('hidden');
-          tripleBadge.textContent = '🔱 TRIPLE ' + Math.ceil(tripleTimer) + 's';
-        } else {
+        const showTriple = tripleTimer > 0 && gameState === 'playing';
+        if (showTriple) {
+          if (hudCache.triVis !== true) {
+            hudCache.triVis = true;
+            tripleBadge.classList.remove('hidden');
+          }
+          setHudText('triTxt', tripleBadge, '🔱 TRIPLE ' + Math.ceil(tripleTimer) + 's');
+        } else if (hudCache.triVis !== false) {
+          hudCache.triVis = false;
           tripleBadge.classList.add('hidden');
         }
 
-        const uPct = Math.floor(ultCharge);
+        // Ultimate Pill with fill overlay
+        const uPct = Math.min(100, Math.floor(ultCharge));
+        const uFillStr = uPct + '%';
+        if (hudCache.uFill !== uFillStr) {
+          hudCache.uFill = uFillStr;
+          ultFill.style.width = uFillStr;
+        }
         if (uPct >= 100) {
-          btnUltimate.disabled = (gameState !== 'playing');
-          ultLabel.textContent = 'ULT!';
-          btnUltimate.className = 'btn-press px-2 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-rose-500 border border-yellow-200 text-slate-950 font-black text-[10px] flex items-center gap-0.5 shadow-md animate-pulse transition';
+          const uDis = (gameState !== 'playing');
+          if (hudCache.uDis !== uDis) {
+            hudCache.uDis = uDis;
+            btnUltimate.disabled = uDis;
+          }
+          setHudText('uTxt', ultLabel, 'ULTIMATE!');
+          setHudClass('uCls', btnUltimate, uDis ? 'action-pill btn-press' : 'action-pill ready-ult btn-press');
         } else {
-          btnUltimate.disabled = true;
-          ultLabel.textContent = uPct + '%';
-          btnUltimate.className = 'btn-press px-2 py-1.5 rounded-xl bg-slate-800 border border-slate-600 text-slate-300 disabled:opacity-65 disabled:cursor-not-allowed font-extrabold text-[10px] flex items-center gap-0.5 transition';
+          if (hudCache.uDis !== true) {
+            hudCache.uDis = true;
+            btnUltimate.disabled = true;
+          }
+          setHudText('uTxt', ultLabel, uPct + '%');
+          setHudClass('uCls', btnUltimate, 'action-pill btn-press');
+        }
+      }
+
+      // --- Home Hub, Kingdom Map, Medals & Daily Reward Renderers ---
+      function updateHomeSummary() {
+        if (homeLvlLabel) homeLvlLabel.textContent = 'LVL ' + save.level;
+        if (homeStarsLabel) homeStarsLabel.textContent = '⭐ ' + getTotalStars();
+        if (homeWinsLabel) homeWinsLabel.textContent = (save.wins || 0) + ' Win' + ((save.wins || 0) === 1 ? '' : 's');
+        if (btnStart) btnStart.textContent = '⚔️ PLAY LEVEL ' + save.level;
+        if (dailyDot) {
+          if (isDailyClaimable()) dailyDot.classList.remove('hidden');
+          else dailyDot.classList.add('hidden');
+        }
+      }
+
+      function syncSettingsUI() {
+        soundEnabled = save.settings.sfx;
+        if (btnSound) btnSound.textContent = soundEnabled ? '🔊' : '🔇';
+        if (btnToggleSfx) {
+          btnToggleSfx.textContent = '🔊 SFX: ' + (save.settings.sfx ? 'ON' : 'OFF');
+          btnToggleSfx.className = 'toggle-pill btn-press' + (save.settings.sfx ? ' on' : '');
+        }
+        if (btnToggleMusic) {
+          btnToggleMusic.textContent = '🎵 Music: ' + (save.settings.music ? 'ON' : 'OFF');
+          btnToggleMusic.className = 'toggle-pill btn-press' + (save.settings.music ? ' on' : '');
+        }
+        if (btnToggleHaptics) {
+          btnToggleHaptics.textContent = '📳 Haptics: ' + (save.settings.haptics ? 'ON' : 'OFF');
+          btnToggleHaptics.className = 'toggle-pill btn-press' + (save.settings.haptics ? ' on' : '');
+        }
+        if (btnToggleQuality) {
+          const isHigh = save.settings.quality !== 'low';
+          btnToggleQuality.textContent = '✨ GFX: ' + (isHigh ? 'HIGH' : 'LOW');
+          btnToggleQuality.className = 'toggle-pill btn-press' + (isHigh ? ' on' : ' warn');
+        }
+      }
+
+      function renderMap() {
+        if (!mapGrid) return;
+        mapGrid.innerHTML = '';
+        MAP_MILESTONES.forEach(m => {
+          const st = Number((save.levelStars && save.levelStars[m.level]) || 0);
+          const starsTxt = st > 0 ? ('⭐'.repeat(st) + '☆'.repeat(Math.max(0, 3 - st))) : '☆☆☆';
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.setAttribute('data-map-level', String(m.level));
+          btn.className = 'map-node btn-press' +
+            (m.kind === 'mega' ? ' mega' : (m.kind === 'boss' ? ' boss' : '')) +
+            (save.level === m.level ? ' current' : '');
+          btn.innerHTML =
+            '<div class="text-xs font-black text-white">LVL ' + m.level + (m.kind === 'mega' ? ' ★' : (m.kind === 'boss' ? ' 👑' : '')) + '</div>' +
+            '<div class="text-[10px] font-bold text-sky-300 truncate">' + m.name + '</div>' +
+            '<div class="text-[9px] text-amber-300">' + starsTxt + '</div>';
+          mapGrid.appendChild(btn);
+        });
+        if (inputMapLevel) inputMapLevel.value = String(save.level);
+      }
+
+      function renderMedals() {
+        if (statsGrid) {
+          const stats = [
+            ['WINS', save.wins || 0, 'text-emerald-300'],
+            ['STARS', getTotalStars(), 'text-amber-300'],
+            ['BEST COMBO', '×' + (save.bestCombo || 0), 'text-orange-300'],
+            ['BOSSES', save.bossesSlain || 0, 'text-rose-300'],
+            ['ENDLESS', 'W' + (save.endlessBest || 0), 'text-purple-200'],
+            ['MOBS', save.totalMobs || 0, 'text-sky-300']
+          ];
+          statsGrid.innerHTML = stats.map(([lbl, val, cls]) =>
+            '<div class="stat-card"><div class="text-[9px] font-bold text-slate-400">' + lbl + '</div><div class="text-sm font-black tabular-nums ' + cls + '">' + val + '</div></div>'
+          ).join('');
+        }
+        if (medalsList) {
+          const owned = Array.isArray(save.achievements) ? save.achievements : [];
+          medalsList.innerHTML = MEDAL_DEFS.map(md => {
+            const ok = owned.includes(md.id);
+            return '<div class="medal-row' + (ok ? ' unlocked' : '') + '">' +
+              '<span class="text-xl">' + (ok ? md.icon : '🔒') + '</span>' +
+              '<div class="min-w-0 flex-1">' +
+              '<div class="text-xs font-extrabold ' + (ok ? 'text-amber-200' : 'text-slate-300') + '">' + md.name + '</div>' +
+              '<div class="text-[10px] text-slate-400">' + md.desc + '</div>' +
+              '</div></div>';
+          }).join('');
+        }
+      }
+
+      function renderDaily() {
+        if (!dailyGrid || !btnClaimDaily || !dailyStatusText) return;
+        const canClaim = isDailyClaimable();
+        const nextIdx = canClaim ? (save.dailyStreak % 7) : Math.max(0, (save.dailyStreak - 1) % 7);
+        dailyGrid.innerHTML = DAILY_REWARDS.map((amt, i) => {
+          let cls = 'daily-cell';
+          if (i < (canClaim ? nextIdx : save.dailyStreak)) cls += ' claimed';
+          else if (canClaim && i === nextIdx) cls += ' today';
+          return '<div class="' + cls + '"><div>DAY ' + (i + 1) + '</div><div class="text-amber-300 mt-0.5">' + amt + ' 🪙</div></div>';
+        }).join('');
+        if (canClaim) {
+          dailyStatusText.textContent = 'Day ' + (nextIdx + 1) + ' war chest ready: +' + DAILY_REWARDS[nextIdx] + ' coins!';
+          btnClaimDaily.disabled = false;
+          btnClaimDaily.textContent = 'CLAIM +' + DAILY_REWARDS[nextIdx] + ' COINS';
+        } else {
+          dailyStatusText.textContent = 'Come back tomorrow for your next streak reward!';
+          btnClaimDaily.disabled = true;
+          btnClaimDaily.textContent = '✓ CLAIMED TODAY';
+        }
+      }
+
+      function dismissTutorial() {
+        if (!save.tutorialDone) {
+          save.tutorialDone = true;
+          persistSave();
+        }
+        if (tutorialHint && !tutorialHint.classList.contains('hidden')) {
+          tutorialHint.style.opacity = '0';
+          setTimeout(() => tutorialHint.classList.add('hidden'), 260);
         }
       }
 
@@ -3886,8 +5223,13 @@
         const levelBonus = (isMegaBoss ? 150 : 35) + save.level * 16;
         roundCoins += levelBonus;
         save.coins += roundCoins;
-        persistSave();
-        sfxVictory();
+
+        // Real performance-based 1-3 Star Rating!
+        const starComboOk = levelMaxCombo >= 8 || isBossLevel;
+        const starSafeOk = enemyClosestRatio < 0.78 || levelElapsed <= 45;
+        const earnedStars = 1 + (starComboOk ? 1 : 0) + (starSafeOk ? 1 : 0);
+        if (!save.levelStars) save.levelStars = {};
+        save.levelStars[save.level] = Math.max(Number(save.levelStars[save.level] || 0), earnedStars);
 
         // Glory of Win tracking & Achievement Medal unlocks
         save.wins = (save.wins || 0) + 1;
@@ -3902,11 +5244,14 @@
         maybeUnlock('first_blood', '🏅 FIRST BLOOD — First Siege Victory!');
         if (isBossLevel) maybeUnlock('boss_slayer', '👑 BOSS SLAYER — Fallen Warlord!');
         if (save.wins >= 5) maybeUnlock('vanguard', '⚔️ VANGUARD — 5 Glorious Wins!');
-        if (save.level >= 10) maybeUnlock('war_legend', '🔥 WAR LEGEND — Level 10+ Conquered!');
+        if (save.bestCombo >= 40) maybeUnlock('combo_master', '🔥 COMBO MASTER — ×40 Fever!');
+        if (save.level >= 10) maybeUnlock('war_legend', '🛡️ WAR LEGEND — Level 10+ Conquered!');
         if (save.level >= 100) maybeUnlock('obsidian_lord', '💎 OBSIDIAN LORD — Level 100+!');
         if (save.level >= 1000) maybeUnlock('valhalla_king', '⚡ VALHALLA KING — Level 1,000+!');
         if (save.level >= 1500) maybeUnlock('eternal_sovereign', '🌟 ETERNAL SOVEREIGN — Level 1,500!');
         persistSave();
+        sfxVictory();
+        Haptics.pulse('victory');
 
         // Twin royal golden victory fireworks!
         ['#fde047', '#38bdf8', '#34d399', '#fb923c', '#f472b6'].forEach(col => {
@@ -3921,14 +5266,21 @@
         const gloryText = document.getElementById('result-glory-text');
         if (starsEl) {
           starsEl.classList.remove('hidden');
-          starsEl.textContent = isMegaBoss ? '🌟👑🌟' : '⭐⭐⭐';
+          starsEl.textContent = '⭐'.repeat(earnedStars) + '☆'.repeat(3 - earnedStars);
+        }
+        if (resultStarReasons) {
+          resultStarReasons.classList.remove('hidden');
+          resultStarReasons.textContent =
+            '✓ Clear  ' +
+            (starComboOk ? '✓' : '○') + ' Combo 8+ (' + levelMaxCombo + ')  ' +
+            (starSafeOk ? '✓' : '○') + ' ' + Math.round(levelElapsed) + 's';
         }
         if (gloryBox && gloryText) {
           if (unlockedMedal) {
             gloryText.textContent = unlockedMedal;
             gloryBox.classList.remove('hidden');
           } else {
-            gloryText.textContent = '🏆 TOTAL GLORY: ' + save.wins + ' WIN' + (save.wins === 1 ? '' : 'S') + ' • ' + save.achievements.length + ' MEDALS';
+            gloryText.textContent = '🏆 TOTAL GLORY: ' + save.wins + ' WIN' + (save.wins === 1 ? '' : 'S') + ' • ' + getTotalStars() + ' ⭐';
             gloryBox.classList.remove('hidden');
           }
         }
@@ -3942,12 +5294,13 @@
 
         adBox.classList.remove('hidden');
         btnRewardedAd.disabled = false;
-        adBtnText.textContent = 'SIMULATE REWARDED AD (2x COINS)';
+        adBtnText.textContent = AdService.hasRealAdMob() ? 'WATCH AD (2x COINS)' : 'CLAIM 2x BONUS (PREVIEW)';
         adProgressWrap.classList.add('hidden');
         adProgressBar.style.width = '0%';
 
         switchShopTab(activeShopTab);
         updateShopUI();
+        needsRedraw = true;
         overlayResult.classList.remove('hidden');
       }
 
@@ -3955,49 +5308,105 @@
         gameState = 'defeat';
         isPointerDown = false;
         save.coins += roundCoins;
+        if (isEndless) {
+          if (endlessWave > (save.endlessBest || 0)) save.endlessBest = endlessWave;
+          if (endlessWave >= 5 && !save.achievements.includes('endless_hero')) save.achievements.push('endless_hero');
+        }
         persistSave();
         sfxDefeat();
+        Haptics.pulse('heavy');
 
         const starsEl = document.getElementById('result-stars');
         const gloryBox = document.getElementById('result-glory-box');
+        const gloryText = document.getElementById('result-glory-text');
         if (starsEl) starsEl.classList.add('hidden');
-        if (gloryBox) gloryBox.classList.add('hidden');
-        resultBadge.textContent = 'Level ' + save.level + ' • Defense Breached';
-        resultBadge.className = 'inline-block px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider mb-1 bg-rose-500/20 text-rose-300 border border-rose-400/40';
-        resultTitle.textContent = 'Try Again!';
+        if (resultStarReasons) resultStarReasons.classList.add('hidden');
+        if (isEndless) {
+          resultBadge.textContent = '♾️ ENDLESS OVER • WAVE ' + endlessWave;
+          resultBadge.className = 'inline-block px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider mb-1 bg-purple-500/25 text-purple-200 border border-purple-400/60';
+          resultTitle.textContent = 'Score: ' + endlessScore;
+          if (gloryBox && gloryText) {
+            gloryText.textContent = '🏆 BEST ENDLESS WAVE: ' + (save.endlessBest || endlessWave);
+            gloryBox.classList.remove('hidden');
+          }
+          btnNextAction.textContent = 'PLAY ENDLESS AGAIN ↻';
+        } else {
+          if (gloryBox) gloryBox.classList.add('hidden');
+          resultBadge.textContent = 'Level ' + save.level + ' • Defense Breached';
+          resultBadge.className = 'inline-block px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider mb-1 bg-rose-500/20 text-rose-300 border border-rose-400/40';
+          resultTitle.textContent = 'Try Again!';
+          btnNextAction.textContent = 'RETRY LEVEL ↻';
+        }
         resultCoinsEl.textContent = String(roundCoins);
-        btnNextAction.textContent = 'RETRY LEVEL ↻';
         btnNextAction.className = 'btn-press w-full py-3 rounded-xl bg-gradient-to-b from-sky-400 to-blue-600 text-white font-black text-base tracking-wide shadow-lg border-b-4 border-blue-800 hover:brightness-110 transition';
 
         if (roundCoins > 0) {
           adBox.classList.remove('hidden');
           btnRewardedAd.disabled = false;
-          adBtnText.textContent = 'SIMULATE REWARDED AD (2x COINS)';
+          adBtnText.textContent = AdService.hasRealAdMob() ? 'WATCH AD (2x COINS)' : 'CLAIM 2x BONUS (PREVIEW)';
           adProgressWrap.classList.add('hidden');
+          adProgressBar.style.width = '0%';
         } else {
           adBox.classList.add('hidden');
         }
 
         switchShopTab(activeShopTab);
         updateShopUI();
+        needsRedraw = true;
         overlayResult.classList.remove('hidden');
       }
 
-      // --- Main Loop ---
+      // --- Main Loop (skips redraw when paused/in menus to stop background GPU burn) ---
       function loop(ts) {
+        if (document.hidden) {
+          rafId = null;
+          lastTime = 0;
+          return;
+        }
         if (!lastTime) lastTime = ts;
         const dt = Math.min(0.05, (ts - lastTime) / 1000);
         lastTime = ts;
-        update(dt);
-        draw();
+        if (gameState === 'playing') {
+          update(dt);
+          draw();
+          needsRedraw = false;
+        } else if (needsRedraw) {
+          draw();
+          needsRedraw = false;
+        }
         rafId = requestAnimationFrame(loop);
       }
 
       function startLoop() {
         if (rafId) cancelAnimationFrame(rafId);
         lastTime = 0;
-        rafId = requestAnimationFrame(loop);
+        if (!document.hidden) {
+          rafId = requestAnimationFrame(loop);
+        }
       }
+
+      function resetInputState() {
+        isPointerDown = false;
+        keys.left = false;
+        keys.right = false;
+        keys.space = false;
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          resetInputState();
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+          }
+          lastTime = 0;
+        } else {
+          needsRedraw = true;
+          startLoop();
+        }
+      });
+      window.addEventListener('blur', resetInputState);
+      window.addEventListener('pointercancel', resetInputState);
 
       // --- Input ---
       function setPointerX(clientX) {
@@ -4008,6 +5417,8 @@
       canvas.addEventListener('pointerdown', (e) => {
         if (gameState !== 'playing') return;
         initAudio();
+        MusicEngine.start();
+        dismissTutorial();
         isPointerDown = true;
         setPointerX(e.clientX);
         if (canvas.setPointerCapture) {
@@ -4023,14 +5434,15 @@
       window.addEventListener('pointerup', () => { isPointerDown = false; });
 
       window.addEventListener('keydown', (e) => {
-        if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
-        if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA') { keys.left = true; if (gameState === 'playing') dismissTutorial(); }
+        if (e.code === 'ArrowRight' || e.code === 'KeyD') { keys.right = true; if (gameState === 'playing') dismissTutorial(); }
         if (e.code === 'Space' && gameState === 'playing') {
           e.preventDefault();
           initAudio();
           keys.space = true;
         }
         if (e.code === 'KeyF' && gameState === 'playing') activateFreeze();
+        if (e.code === 'KeyH' && gameState === 'playing') dropSelectedHero();
         if (e.code === 'KeyU' && gameState === 'playing') activateUltimate();
         if (e.code === 'Escape' && (gameState === 'playing' || gameState === 'paused')) togglePause();
       });
@@ -4044,15 +5456,103 @@
       // --- UI Listeners ---
       btnStart.addEventListener('click', () => {
         initAudio();
+        MusicEngine.start();
         overlayStart.classList.add('hidden');
         gameState = 'playing';
-        sfxWarHorn();
-        showBanner('⚔️ LVL ' + save.level + ' • ' + currentLevelName, 'bg-slate-900/90 text-amber-300 border-amber-400/60', 2.2);
-        showDialogue('KING:', 'Release my wrath! Crush them all!', false, true);
-        updateHud();
+        buildLevel(save.level, false);
+        needsRedraw = true;
+        updateHud(true);
+      });
+
+      btnStartEndless.addEventListener('click', () => {
+        initAudio();
+        MusicEngine.start();
+        overlayStart.classList.add('hidden');
+        gameState = 'playing';
+        buildLevel(save.level, true);
+        needsRedraw = true;
+        updateHud(true);
+      });
+
+      function openMapFrom(origin) {
+        prevOverlayState = origin;
+        overlayStart.classList.add('hidden');
+        overlayPause.classList.add('hidden');
+        renderMap();
+        overlayMap.classList.remove('hidden');
+      }
+      function closeMap() {
+        overlayMap.classList.add('hidden');
+        if (prevOverlayState === 'pause') overlayPause.classList.remove('hidden');
+        else overlayStart.classList.remove('hidden');
+      }
+      function openMedalsFrom(origin) {
+        prevOverlayState = origin;
+        overlayStart.classList.add('hidden');
+        overlayPause.classList.add('hidden');
+        renderMedals();
+        overlayMedals.classList.remove('hidden');
+      }
+      function closeMedals() {
+        overlayMedals.classList.add('hidden');
+        if (prevOverlayState === 'pause') overlayPause.classList.remove('hidden');
+        else overlayStart.classList.remove('hidden');
+      }
+
+      btnOpenMap.addEventListener('click', () => { initAudio(); openMapFrom('start'); });
+      btnOpenMapPause.addEventListener('click', () => { initAudio(); openMapFrom('pause'); });
+      btnCloseMap.addEventListener('click', closeMap);
+      btnOpenMedals.addEventListener('click', () => { initAudio(); openMedalsFrom('start'); });
+      btnOpenMedalsPause.addEventListener('click', () => { initAudio(); openMedalsFrom('pause'); });
+      btnCloseMedals.addEventListener('click', closeMedals);
+
+      mapGrid.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-map-level]');
+        if (!btn) return;
+        overlayMap.classList.add('hidden');
+        jumpToLevel(btn.getAttribute('data-map-level'));
+      });
+      btnMapJump.addEventListener('click', () => {
+        overlayMap.classList.add('hidden');
+        jumpToLevel(inputMapLevel.value);
+      });
+      inputMapLevel.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          overlayMap.classList.add('hidden');
+          jumpToLevel(inputMapLevel.value);
+        }
+      });
+
+      btnOpenDaily.addEventListener('click', () => {
+        initAudio();
+        overlayStart.classList.add('hidden');
+        renderDaily();
+        overlayDaily.classList.remove('hidden');
+      });
+      btnCloseDaily.addEventListener('click', () => {
+        overlayDaily.classList.add('hidden');
+        updateHomeSummary();
+        overlayStart.classList.remove('hidden');
+      });
+      btnClaimDaily.addEventListener('click', () => {
+        if (!isDailyClaimable()) return;
+        initAudio();
+        const idx = save.dailyStreak % 7;
+        const reward = DAILY_REWARDS[idx];
+        save.coins += reward;
+        save.dailyLastClaim = todayKey();
+        save.dailyStreak = (save.dailyStreak % 7) + 1;
+        persistSave();
+        sfxVictory();
+        Haptics.pulse('victory');
+        renderDaily();
+        updateHomeSummary();
+        updateHud(true);
       });
 
       btnFreeze.addEventListener('click', activateFreeze);
+      btnHeroDrop.addEventListener('click', dropSelectedHero);
       btnUltimate.addEventListener('click', activateUltimate);
 
       heroPicker.addEventListener('click', (e) => {
@@ -4064,7 +5564,9 @@
         save.activeHero = id;
         persistSave();
         sfxBuy();
-        updateHud();
+        Haptics.pulse('light');
+        updateHud(true);
+        needsRedraw = true;
         draw();
       });
 
@@ -4079,24 +5581,60 @@
 
       btnSound.addEventListener('click', () => {
         initAudio();
-        soundEnabled = !soundEnabled;
-        btnSound.textContent = soundEnabled ? '🔊' : '🔇';
-        if (!soundEnabled && 'speechSynthesis' in window) {
-          try { window.speechSynthesis.cancel(); } catch (e) {}
-        }
+        save.settings.sfx = !save.settings.sfx;
+        persistSave();
+        syncSettingsUI();
+      });
+
+      btnToggleSfx.addEventListener('click', () => {
+        initAudio();
+        save.settings.sfx = !save.settings.sfx;
+        persistSave();
+        syncSettingsUI();
+      });
+      btnToggleMusic.addEventListener('click', () => {
+        initAudio();
+        save.settings.music = !save.settings.music;
+        if (save.settings.music) MusicEngine.start();
+        else MusicEngine.stop();
+        persistSave();
+        syncSettingsUI();
+      });
+      btnToggleHaptics.addEventListener('click', () => {
+        save.settings.haptics = !save.settings.haptics;
+        if (save.settings.haptics) Haptics.pulse('light');
+        persistSave();
+        syncSettingsUI();
+      });
+      btnToggleQuality.addEventListener('click', () => {
+        save.settings.quality = save.settings.quality === 'low' ? 'high' : 'low';
+        persistSave();
+        syncSettingsUI();
+        needsRedraw = true;
+      });
+
+      btnHomePause.addEventListener('click', () => {
+        overlayPause.classList.add('hidden');
+        overlayResult.classList.add('hidden');
+        gameState = 'start';
+        isPointerDown = false;
+        updateHomeSummary();
+        overlayStart.classList.remove('hidden');
+        needsRedraw = true;
       });
 
       function togglePause() {
         if (gameState === 'playing') {
           gameState = 'paused';
           isPointerDown = false;
-          pauseLevelName.textContent = 'Level ' + save.level + ' • ' + currentLevelName;
-          inputJumpLevel.value = String(save.level);
+          pauseLevelName.textContent = isEndless ? ('Endless Horde • Wave ' + endlessWave) : ('Level ' + save.level + ' • ' + currentLevelName);
+          syncSettingsUI();
           overlayPause.classList.remove('hidden');
         } else if (gameState === 'paused') {
           gameState = 'playing';
           overlayPause.classList.add('hidden');
-          updateHud();
+          needsRedraw = true;
+          updateHud(true);
         }
       }
 
@@ -4104,11 +5642,13 @@
         const parsed = parseInt(lvlNum, 10);
         if (isNaN(parsed)) return;
         initAudio();
+        MusicEngine.start();
         save.level = Math.max(1, Math.min(1500, parsed));
         persistSave();
         overlayPause.classList.add('hidden');
+        overlayMap.classList.add('hidden');
         gameState = 'playing';
-        buildLevel(save.level);
+        buildLevel(save.level, false);
       }
 
       btnPause.addEventListener('click', togglePause);
@@ -4117,26 +5657,17 @@
       btnRestartLevel.addEventListener('click', () => {
         overlayPause.classList.add('hidden');
         gameState = 'playing';
-        buildLevel(save.level);
-      });
-
-      quickLevelBtns.addEventListener('click', (e) => {
-        const btn = e.target.closest('button[data-level]');
-        if (!btn) return;
-        jumpToLevel(btn.getAttribute('data-level'));
-      });
-
-      btnJumpLevel.addEventListener('click', () => jumpToLevel(inputJumpLevel.value));
-      inputJumpLevel.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          jumpToLevel(inputJumpLevel.value);
-        }
+        buildLevel(save.level, isEndless);
       });
 
       btnOpenShopPause.addEventListener('click', () => {
         overlayPause.classList.add('hidden');
         gameState = 'shop_pause';
+        const starsEl = document.getElementById('result-stars');
+        const gloryBox = document.getElementById('result-glory-box');
+        if (starsEl) starsEl.classList.add('hidden');
+        if (gloryBox) gloryBox.classList.add('hidden');
+        if (resultStarReasons) resultStarReasons.classList.add('hidden');
         resultBadge.textContent = 'Shop & Skins';
         resultBadge.className = 'inline-block px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider mb-1 bg-amber-500/20 text-amber-300 border border-amber-400/40';
         resultTitle.textContent = 'Customize & Upgrade';
@@ -4146,15 +5677,24 @@
         btnNextAction.className = 'btn-press w-full py-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-black text-base tracking-wide shadow-lg transition';
         switchShopTab(activeShopTab);
         updateShopUI();
+        needsRedraw = true;
         overlayResult.classList.remove('hidden');
       });
 
       btnResetSave.addEventListener('click', () => {
-        save = { level: 1, coins: 0, rateLvl: 1, powerLvl: 1, champLvl: 1, archerLvl: 1, ownedSkins: ['classic'], activeSkin: 'classic', activeHero: 'thunder' };
+        save = {
+          level: 1, coins: 0, rateLvl: 1, powerLvl: 1, champLvl: 1, archerLvl: 1,
+          ownedSkins: ['classic'], activeSkin: 'classic', activeHero: 'thunder',
+          wins: 0, achievements: [], levelStars: {}, bestCombo: 0, bossesSlain: 0,
+          totalMobs: 0, endlessBest: 0, dailyLastClaim: '', dailyStreak: 0,
+          tutorialDone: false, settings: { sfx: true, music: true, haptics: true, quality: 'high' }
+        };
         persistSave();
+        syncSettingsUI();
+        updateHomeSummary();
         overlayPause.classList.add('hidden');
         gameState = 'playing';
-        buildLevel(1);
+        buildLevel(1, false);
       });
 
       tabUpgrades.addEventListener('click', () => { initAudio(); switchShopTab('upgrades'); });
@@ -4172,6 +5712,7 @@
           persistSave();
           sfxBuy();
           updateShopUI();
+          needsRedraw = true;
           draw();
         } else if (save.coins >= sk.cost) {
           save.coins -= sk.cost;
@@ -4180,6 +5721,7 @@
           persistSave();
           sfxBuy();
           updateShopUI();
+          needsRedraw = true;
           draw();
         }
       });
@@ -4189,18 +5731,12 @@
         initAudio();
         adRunning = true;
         btnRewardedAd.disabled = true;
-        adBtnText.textContent = 'WATCHING AD... (2s)';
+        adBtnText.textContent = AdService.hasRealAdMob() ? 'LOADING AD...' : 'APPLYING BONUS...';
         adProgressWrap.classList.remove('hidden');
         adProgressBar.style.width = '0%';
 
-        let elapsed = 0;
-        const duration = 2000;
-        const timer = setInterval(() => {
-          elapsed += 50;
-          adProgressBar.style.width = Math.min(100, (elapsed / duration) * 100) + '%';
-          if (elapsed >= duration) {
-            clearInterval(timer);
-            adRunning = false;
+        AdService.showRewarded(
+          () => {
             adUsedThisRound = true;
             save.coins += roundCoins;
             roundCoins *= 2;
@@ -4208,9 +5744,20 @@
             resultCoinsEl.textContent = String(roundCoins);
             adBtnText.textContent = '✓ 2x REWARD CLAIMED!';
             sfxBuy();
+            Haptics.pulse('victory');
             updateShopUI();
+          },
+          (pct) => {
+            adProgressBar.style.width = pct + '%';
+          },
+          () => {
+            adRunning = false;
+            if (!adUsedThisRound) {
+              btnRewardedAd.disabled = false;
+              adBtnText.textContent = AdService.hasRealAdMob() ? 'WATCH AD (2x COINS)' : 'CLAIM 2x BONUS (PREVIEW)';
+            }
           }
-        }, 50);
+        );
       });
 
       btnUpgRate.addEventListener('click', () => {
@@ -4221,7 +5768,10 @@
           save.rateLvl++;
           persistSave();
           sfxBuy();
+          Haptics.pulse('light');
           updateShopUI();
+          needsRedraw = true;
+          draw();
         }
       });
 
@@ -4246,6 +5796,7 @@
           persistSave();
           sfxBuy();
           updateShopUI();
+          needsRedraw = true;
           draw();
         }
       });
@@ -4270,25 +5821,25 @@
           if (save.level < 1500) save.level++;
           persistSave();
           gameState = 'playing';
-          buildLevel(save.level);
+          buildLevel(save.level, false);
         } else if (gameState === 'defeat') {
           gameState = 'playing';
-          buildLevel(save.level);
+          buildLevel(save.level, isEndless);
         } else if (gameState === 'shop_pause') {
           gameState = 'playing';
-          updateHud();
+          needsRedraw = true;
+          updateHud(true);
         }
       });
 
       // --- Init ---
       window.addEventListener('resize', resizeCanvas);
       window.onload = function () {
-        if ('speechSynthesis' in window) {
-          try { window.speechSynthesis.getVoices(); } catch (e) {}
-        }
         loadSave();
+        syncSettingsUI();
+        updateHomeSummary();
         resizeCanvas();
-        buildLevel(save.level);
+        buildLevel(save.level, false);
         draw();
         startLoop();
       };
